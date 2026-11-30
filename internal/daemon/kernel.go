@@ -22,9 +22,9 @@ const (
 )
 
 // join creates the device on the host under tmp, marks it with token, moves it into the netns,
-// and configures it there. On failure the device is left for the caller to remove by token: the
-// caller holds the record that finds it.
-func join(ns *os.File, n config.Network, p claims.Planned, tmp, token string) (defaultUndo, error) {
+// and configures it there. A busy MAC is waited out up to the deadline until. On failure the
+// device is left for the caller to remove by token: the caller holds the record that finds it.
+func join(ns *os.File, n config.Network, p claims.Planned, tmp, token string, until time.Time) (defaultUndo, error) {
 	if _, err := run(nil, ipBin, linkAddArgs(n, p, tmp)...); err != nil {
 		return defaultUndo{}, err
 	}
@@ -34,7 +34,7 @@ func join(ns *os.File, n config.Network, p claims.Planned, tmp, token string) (d
 	if _, err := run(ns, ipBin, "link", "set", "dev", tmp, "netns", nsPath); err != nil {
 		return defaultUndo{}, err
 	}
-	return configure(ns, n, p, tmp)
+	return configure(ns, n, p, tmp, until)
 }
 
 // linkAddArgs builds `ip link add` for the network's driver. Macvlan takes the MAC and runs in
@@ -50,7 +50,7 @@ func linkAddArgs(n config.Network, p claims.Planned, tmp string) []string {
 // configure renames the device tmp to its interface and sets it up. Default routes change last.
 // If a later step fails after one changed, the families that changed are restored: the device
 // is removed by the caller, which would otherwise take the new default with it.
-func configure(ns *os.File, n config.Network, p claims.Planned, tmp string) (undo defaultUndo, err error) {
+func configure(ns *os.File, n config.Network, p claims.Planned, tmp string, until time.Time) (undo defaultUndo, err error) {
 	if _, err := inNetns(ns, "link", "set", "dev", tmp, "name", p.Interface); err != nil {
 		return defaultUndo{}, err
 	}
@@ -61,7 +61,7 @@ func configure(ns *os.File, n config.Network, p claims.Planned, tmp string) (und
 		}
 	}
 	addr := fmt.Sprintf("%s/%d", p.Address, n.Prefix.Bits())
-	if _, err := inNetns(ns, "link", "set", "dev", p.Interface, "up"); err != nil {
+	if err := linkUp(ns, n, p, until); err != nil {
 		return defaultUndo{}, err
 	}
 	if _, err := inNetns(ns, "addr", "add", addr, "dev", p.Interface); err != nil {
@@ -102,6 +102,43 @@ func configure(ns *os.File, n config.Network, p claims.Planned, tmp string) (und
 		}
 	}
 	return undo, err
+}
+
+// macBusyPoll is how often a link-up refused for a busy MAC is tried again.
+const macBusyPoll = 500 * time.Millisecond
+
+// linkUp sets the interface up. Macvlan refuses to go up while another macvlan on the parent has
+// its MAC. After a restart that is usually the previous workload's device, still alive in a netns
+// the kernel has not freed yet, so the up is retried up to the deadline until.
+func linkUp(ns *os.File, n config.Network, p claims.Planned, until time.Time) error {
+	up := func() error {
+		_, err := inNetns(ns, "link", "set", "dev", p.Interface, "up")
+		return err
+	}
+	if n.Driver == config.DriverIPvlan {
+		return up()
+	}
+	err := retryWhileMACBusy(up, until, time.Now, time.Sleep)
+	if isMACBusy(err) {
+		return fmt.Errorf("MAC %s is still in use on %s, likely by a previous workload's device whose netns is not freed yet: %w", p.MAC, n.Parent, err)
+	}
+	return err
+}
+
+// retryWhileMACBusy calls up until it stops failing with a busy MAC, or until no retry fits before until.
+func retryWhileMACBusy(up func() error, until time.Time, now func() time.Time, sleep func(time.Duration)) error {
+	for {
+		err := up()
+		if !isMACBusy(err) || now().Add(macBusyPoll).After(until) {
+			return err
+		}
+		sleep(macBusyPoll)
+	}
+}
+
+// isMACBusy matches EADDRINUSE as ip(8) reports it.
+func isMACBusy(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "Address already in use")
 }
 
 // useStaticDefault6 leaves route discovery to RA on SLAAC networks unless the

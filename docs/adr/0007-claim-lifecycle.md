@@ -22,6 +22,8 @@ If saving the removal of a pending record fails, the last durable state still co
 
 ## Attach timing
 
+A stop drops a completed claim at once. Its device is not removed: at poststop there is no pid, and the netns is usually unreachable. The device dies with the netns, which can outlive the stop, for example while the engine still holds a bind mount. A macvlan cannot go up while another macvlan on the parent has its MAC, so a restart can get `EADDRINUSE` at link-up although no claim holds the MAC. The join retries link-up until the join budget ends, then fails with an error that names the MAC and the parent.
+
 Conflicting cleanup runs during admission, before the join budget starts. The socket deadline limits the client's wait. It does not cancel daemon work, so admission can continue retrying cleanup after the client times out. The Linux daemon tests exercise this through a real socket with two conflicting records.
 
 ## Considered options
@@ -31,4 +33,6 @@ Conflicting cleanup runs during admission, before the join budget starts. The so
 - Boot id only. Rejected: it does not catch reuse within one boot.
 - Boot id plus any process in the netns. Rejected: an unrelated process in a reused netns still passes.
 - Detach by container id alone. Rejected: callers pick the id, so one user could name another's.
+- Keep a stopped claim as retiring until its netns is gone. Rejected: the daemon cannot see when an unreachable netns is freed, so the claim could outlive its device, and the start would still fail without a wait.
+- Look for a macvlan with the same MAC on the parent before link-up. Rejected: devices in other namespaces are not visible from the host.
 - Delete every host link that matches the temporary naming pattern. Rejected: the name alone cannot establish ownership.

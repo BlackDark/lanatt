@@ -62,6 +62,7 @@ The hook reads the OCI state on stdin and the annotation `io.lanatt.attachments`
 - IPv6 limits: static-only ULA attachments have LAN reachability and keep the parent MTU. With `allowSLAAC`, global connectivity depends on LAN router advertisements and upstream routing. lanatt does not configure a DNS resolver or run a DHCPv6 client.
 - A failed attach rolls back its new joins. Each device whose removal cannot be verified keeps a `pending` record. The daemon retries on startup, matching stop, or a conflicting attach. A conflicting attach is refused while cleanup is pending.
 - If the daemon cannot save state after verifying removal, it refuses further attaches until a save succeeds.
+- A stop drops the claim, but the old macvlan lives until the kernel frees its netns. On a quick restart the new device's MAC can still be in use on the parent. The join then waits up to the 20 s attach budget for the old netns to go. If it is still there, the start fails with `MAC <mac> is still in use on <parent>`, and the engine's restart policy retries.
 - The same join again is success. A different address, address6 or MAC for the same network and netns is refused. So is an address or address6 another netns holds on that network, and a MAC another attachment holds on the parent that attachment was made on, even if its network has been edited or removed since. A claim saved before parents were recorded has no known parent, so it blocks its MAC on every parent.
 
 ## Debugging claims
