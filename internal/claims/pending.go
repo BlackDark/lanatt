@@ -43,6 +43,30 @@ func (s State) RemoveToken(token string) State {
 	return out
 }
 
+// Publish makes the claims of plans final. Each takes the token of its pending record, which goes.
+func (s State) Publish(plans []Planned) State {
+	out := s
+	for _, p := range plans {
+		if p.Existing {
+			continue
+		}
+		c := p.Claim
+		c.Token = out.token(p.Netns, p.Network)
+		out = out.Add([]Planned{{Claim: c}}).RemovePending(p.Netns, p.Network)
+	}
+	return out
+}
+
+// token is the newest record's token for network in netns: the record of the attach that holds it.
+func (s State) token(netns uint64, network string) string {
+	for i := len(s.Pending) - 1; i >= 0; i-- {
+		if p := s.Pending[i]; p.Netns == netns && p.Network == network {
+			return p.Token
+		}
+	}
+	return ""
+}
+
 // HasPending reports whether a record of network in netns is in s.
 func (s State) HasPending(netns uint64, network string) bool {
 	for _, p := range s.Pending {

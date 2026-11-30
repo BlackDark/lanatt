@@ -27,6 +27,7 @@ cleanup() {
   [[ -n "$DAEMON" ]] && kill "$DAEMON" 2>/dev/null && wait "$DAEMON" 2>/dev/null
   ip link del "$PARENT" 2>/dev/null || true
   ip link del "$PARENT2" 2>/dev/null || true
+  ip netns del latpeer 2>/dev/null || true
   rm -rf "$WORK"
   for u in "$U" "$X"; do
     if id "$u" >/dev/null 2>&1; then userdel -r "$u" >/dev/null 2>&1 || userdel "$u" >/dev/null 2>&1 || true; fi
@@ -322,28 +323,61 @@ netns "$U"; S9=$NSPID
 check "SLAAC join still refuses a duplicate static address" "! hook $U create slaac-duplicate $S9 '[{\"network\":\"slaac\",\"address\":\"10.254.1.84\",\"mac\":\"02:42:0a:fe:01:84\",\"address6\":\"fd77:255:62::84\"}]'"
 check "duplicate static address refusal is from DAD" "grep -q 'address6 fd77:255:62::84 is already in use' '$WORK/hook.err'"
 
-# 23. A restart while the old netns outlives its stop: the old device keeps the MAC on the parent.
-# The join waits until that netns goes, or names the MAC and parent once the budget runs out.
-old_netns_held() {
-  netns "$U"; local old=$NSPID
-  hook "$U" create "$1" "$old" "$(join "$2" "$3")" || return 1
-  nsenter -t "$old" --net sleep 300 &
-  HOLD=$!; PIDS+=("$HOLD"); sleep 0.3
-  kill "$old"; sleep 0.3
-  hook "$U" stop "$1" 0 "$(join "$2" "$3")" && nsenter -t "$HOLD" --net ip link show lan0 | grep -q "$3"
-}
-check "old netns holds the MAC after stop" "old_netns_held co1 10.254.1.11 02:42:0a:fe:01:a1"
-(sleep 3; kill "$HOLD") &
+# 23. A netns can outlive its workload with no task in it: orphaned TCP sockets with unacked data
+# keep it while they retransmit, as after a SIGKILL. The stop still removes the device.
+ip netns add latpeer
+ip link add link "$PARENT" name latpeer0 address 02:42:0a:fe:01:a9 type macvlan mode bridge
+ip link set latpeer0 netns latpeer
+ip -n latpeer addr add 10.254.1.13/28 dev latpeer0
+ip -n latpeer link set latpeer0 up
+ip netns exec latpeer python3 -c 'import socket, time
+s = socket.create_server(("10.254.1.13", 9000)); c, _ = s.accept(); time.sleep(600)' &
+PIDS+=("$!"); sleep 0.5
+netns "$U"; O=$NSPID
+check "old workload joins" "hook $U create co1 $O '$(join 10.254.1.11 02:42:0a:fe:01:a1)'"
+nsenter -t "$O" --net python3 -c 'import socket, time
+s = socket.create_connection(("10.254.1.13", 9000)); s.setblocking(False)
+while True:
+    try: s.send(b"x" * 65536)
+    except BlockingIOError: time.sleep(0.1)' &
+CLIENT=$!; sleep 1
+ip -n latpeer link set latpeer0 down
+kill -9 "$CLIENT" "$O"; sleep 0.3
+check "stop of the killed workload succeeds" "hook $U stop co1 0 '$(join 10.254.1.11 02:42:0a:fe:01:a1)'"
 netns "$U"; P=$NSPID
-check "restart waits out the old netns" "hook $U create cp1 $P '$(join 10.254.1.11 02:42:0a:fe:01:a1)'"
+SECONDS=0
+check "restart with the same MAC joins" "hook $U create cp1 $P '$(join 10.254.1.11 02:42:0a:fe:01:a1)'"
+check "restart did not wait for the old netns" "[[ $SECONDS -lt 3 ]]"
 check "restart has the pinned MAC" "in_ns $P link show lan0 | grep -q 02:42:0a:fe:01:a1"
-check "second old netns holds the MAC after stop" "old_netns_held co2 10.254.1.12 02:42:0a:fe:01:a2"
+
+# 24. A claim pruned at startup has no held netns, so its device lives as long as the netns.
+# A join with its MAC waits for the netns to go, or names the MAC and parent once the budget runs out.
+# Owners die only after both joins: an attach prunes a dead owner's claim and removes its device.
+hold_old() {
+  netns "$U"; OLD=$NSPID
+  hook "$U" create "$1" "$OLD" "$(join "$2" "$3")" || return 1
+  nsenter -t "$OLD" --net sleep 300 &
+  HOLD=$!; PIDS+=("$HOLD")
+}
+check "first old workload joins" "hold_old co2 10.254.1.12 02:42:0a:fe:01:a2"
+OLD2=$OLD; HOLD2=$HOLD
+check "second old workload joins" "hold_old co3 10.254.1.3 02:42:0a:fe:01:a3"
+OLD3=$OLD; HOLD3=$HOLD
+sleep 0.3
+stop_daemon
+kill "$OLD2" "$OLD3"; sleep 0.3
+start_daemon
+check "pruned claim's device outlives the restart" "nsenter -t $HOLD2 --net ip link show lan0 | grep -q 02:42:0a:fe:01:a2"
+(sleep 3; kill "$HOLD2") &
 netns "$U"; P2=$NSPID
-check "restart refused once the wait runs out" "! hook $U create cp2 $P2 '$(join 10.254.1.12 02:42:0a:fe:01:a2)'"
-check "refusal names the MAC and parent" "grep -q 'MAC 02:42:0a:fe:01:a2 is still in use on $PARENT' '$WORK/hook.err'"
-check "refused restart leaves no device" "! in_ns $P2 link show lan0 >/dev/null 2>&1"
-check "refused restart writes no claim" "! grep -q 02:42:0a:fe:01:a2 '$STATE'"
-kill "$HOLD"
+check "join waits out the old netns" "hook $U create cp2 $P2 '$(join 10.254.1.12 02:42:0a:fe:01:a2)'"
+check "join has the pinned MAC" "in_ns $P2 link show lan0 | grep -q 02:42:0a:fe:01:a2"
+netns "$U"; P3=$NSPID
+check "join refused once the wait runs out" "! hook $U create cp3 $P3 '$(join 10.254.1.3 02:42:0a:fe:01:a3)'"
+check "refusal names the MAC and parent" "grep -q 'MAC 02:42:0a:fe:01:a3 is still in use on $PARENT' '$WORK/hook.err'"
+check "refused join leaves no device" "! in_ns $P3 link show lan0 >/dev/null 2>&1"
+check "refused join writes no claim" "! grep -q 02:42:0a:fe:01:a3 '$STATE'"
+kill "$HOLD3"
 
 echo
 echo "hook errors seen:"; sed 's/^/  /' "$WORK/hook.err"

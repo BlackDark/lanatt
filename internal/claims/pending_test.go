@@ -74,3 +74,18 @@ func TestLegacyStateLoadsWithoutPending(t *testing.T) {
 		t.Fatalf("legacy state has records: %v", got.Pending)
 	}
 }
+
+func TestPublishCarriesNewestToken(t *testing.T) {
+	s := State{Pending: []Pending{pendingRec(1, "a", "old"), pendingRec(1, "a", "new"), pendingRec(2, "a", "other")}}
+	plan := Planned{Claim: pendingRec(1, "a", "").Claim}
+	out := s.Publish([]Planned{plan})
+	if len(out.Claims) != 1 || out.Claims[0].Token != "new" {
+		t.Fatalf("claims %v", out.Claims)
+	}
+	if len(out.Pending) != 1 || out.Pending[0].Token != "other" {
+		t.Fatalf("pending %v", out.Pending)
+	}
+	if len(s.Claims) != 0 || len(s.Pending) != 3 {
+		t.Fatal("Publish changed its input")
+	}
+}
