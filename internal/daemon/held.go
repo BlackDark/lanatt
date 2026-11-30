@@ -10,11 +10,9 @@ import (
 	"lanatt/internal/claims"
 )
 
-// hold keeps ns open for the claims in netns. It reports whether it took ns: not when the netns
-// is already held, or when a stop dropped its claims first.
-func (s *Server) hold(netns uint64, ns *os.File) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// holdLocked keeps ns open for the claims in netns. It reports whether it took ns: not when the
+// netns is already held or has no claim. Caller holds mu.
+func (s *Server) holdLocked(netns uint64, ns *os.File) bool {
 	if s.held[netns] != nil || !s.claimed(netns) {
 		return false
 	}
@@ -58,14 +56,27 @@ func (s *Server) releaseLocked(dropped []claims.Claim) []release {
 			out = append(out, release{ns: f, claims: byNetns[netns]})
 			continue
 		}
-		fd, err := syscall.Dup(int(f.Fd()))
+		dup, err := dupCloexec(f)
 		if err != nil {
 			log.Printf("netns %d: devices of dropped claims left to the netns: %v", netns, err)
 			continue
 		}
-		out = append(out, release{ns: os.NewFile(uintptr(fd), f.Name()), claims: byNetns[netns]})
+		out = append(out, release{ns: dup, claims: byNetns[netns]})
 	}
 	return out
+}
+
+// dupCloexec duplicates f close-on-exec. ForkLock keeps a concurrent exec from inheriting the fd
+// between the dup and the flag, as package os does.
+func dupCloexec(f *os.File) (*os.File, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	syscall.CloseOnExec(fd)
+	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
 // removeReleased removes each released claim's device and closes the netns. The netns can
@@ -78,12 +89,22 @@ func (s *Server) removeReleased(rs []release) {
 			if c.Token == "" {
 				continue
 			}
-			if _, err := s.removeDevice(claims.Pending{Claim: c, Token: c.Token}, r.ns); err != nil {
+			if err := s.removeClaimed(r.ns, c); err != nil {
 				log.Printf("claim %s %s: device left to its netns: %v", claims.ShortID(c.ID), claims.Addresses(c), err)
 			}
 		}
 		r.ns.Close()
 	}
+}
+
+// removeClaimed deletes c's device in ns. s.remove stands in for the kernel in tests.
+func (s *Server) removeClaimed(ns *os.File, c claims.Claim) error {
+	rec := claims.Pending{Claim: c, Token: c.Token}
+	if s.remove != nil {
+		_, err := s.remove(rec)
+		return err
+	}
+	return deleteClaimed(ns, rec)
 }
 
 // holdLive reopens the netns of each live claim after a restart, through its owner.
@@ -97,10 +118,7 @@ func (s *Server) holdLive() {
 			log.Printf("claim %s %s: netns not held, a stop leaves its device to the netns: %v", claims.ShortID(c.ID), claims.Addresses(c), err)
 			continue
 		}
-		if s.held == nil {
-			s.held = map[uint64]*os.File{}
-		}
-		s.held[c.Netns] = ns
+		s.holdLocked(c.Netns, ns)
 	}
 }
 

@@ -274,7 +274,7 @@ func TestCompleteReplacesDurableIntentWithClaim(t *testing.T) {
 	if len(s.state.Claims) != 0 || len(s.state.Pending) != 1 {
 		t.Fatalf("before complete: claims %v pending %v", s.state.Claims, s.state.Pending)
 	}
-	if err := s.complete(1); err != nil {
+	if err := s.complete(1, nil); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := claims.Load(s.cfg.State)
@@ -294,7 +294,7 @@ func TestCompleteSaveFailureKeepsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.cfg.State = filepath.Join(blocker, "claims.json")
-	if err := s.complete(1); err == nil {
+	if err := s.complete(1, nil); err == nil {
 		t.Fatal("complete succeeded into a blocked directory")
 	}
 	if len(s.state.Pending) != 1 || s.state.Pending[0].Token != rec.Token {

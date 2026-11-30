@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -72,19 +73,20 @@ func (s *Server) attach(uid uint32, req wire.Request) error {
 			return s.abort(t.ns, joined, fmt.Errorf("network %q: %w", p.Network, err))
 		}
 	}
-	if err := s.complete(t.netns); err != nil {
+	if err := s.complete(t.netns, t.ns); err != nil {
 		return s.abort(t.ns, joined, err)
 	}
 	released = true
-	held = s.hold(t.netns, t.ns)
+	held = true
 	return nil
 }
 
 // complete ends an attach that joined everything: its records go in the same save that makes its
 // claims final. A stop that landed since the last join cancels it instead. A refused save leaves
-// the records, and the caller aborts. The check, save and release share one lock, so a stop is
-// either before the success or after it.
-func (s *Server) complete(netns uint64) error {
+// the records, and the caller aborts. The check, save, release and hold of ns share one lock, so a
+// stop is either before the success or after it, and then finds the netns held. On success
+// complete owns ns.
+func (s *Server) complete(netns uint64, ns *os.File) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.busy[netns]
@@ -95,6 +97,9 @@ func (s *Server) complete(netns uint64) error {
 		return err
 	}
 	delete(s.busy, netns)
+	if ns != nil && !s.holdLocked(netns, ns) {
+		ns.Close()
+	}
 	return nil
 }
 

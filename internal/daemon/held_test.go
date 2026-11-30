@@ -81,12 +81,54 @@ func TestPruneRemovesDeviceBeforePlanning(t *testing.T) {
 	}
 }
 
-func TestHoldRefusesNetnsWithoutClaim(t *testing.T) {
-	s, f, _ := heldServer(t, heldClaim("c1", "tok1"))
-	if s.hold(1, f) {
-		t.Fatal("netns held twice")
+func tempFile(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "netns")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if s.hold(2, f) {
-		t.Fatal("held a netns no claim is in")
+	return f
+}
+
+// complete holds the netns under the lock that publishes the claim, so no stop can drop the
+// claim before its netns is held.
+func TestStopAfterCompleteRemovesThroughHeldNetns(t *testing.T) {
+	s := reserveServer(t)
+	var removed []string
+	s.remove = func(rec claims.Pending) (bool, error) {
+		removed = append(removed, rec.Token)
+		return true, nil
+	}
+	_, rec := intendOne(t, s, "c1", "10.254.1.2", "02:00:00:00:00:02", 1)
+	f := tempFile(t)
+	if err := s.complete(1, f); err != nil {
+		t.Fatal(err)
+	}
+	if s.held[1] != f {
+		t.Fatal("complete did not hold the netns")
+	}
+	if err := s.detach(1000, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(removed, []string{rec.Token}) || s.held[1] != nil {
+		t.Fatalf("removed %v, held %v", removed, s.held)
+	}
+}
+
+func TestCompleteClosesFdOfHeldNetns(t *testing.T) {
+	s := reserveServer(t)
+	first, second := tempFile(t), tempFile(t)
+	s.held = map[uint64]*os.File{1: first}
+	if _, err := s.reserve(1000, attachReq("c1", "10.254.1.2", "02:00:00:00:00:02"), target{netns: 1, start: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.complete(1, second); err != nil {
+		t.Fatal(err)
+	}
+	if s.held[1] != first {
+		t.Fatal("held netns replaced")
+	}
+	if err := second.Close(); err == nil {
+		t.Fatal("second fd not closed")
 	}
 }
