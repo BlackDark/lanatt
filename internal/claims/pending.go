@@ -51,14 +51,14 @@ func (s State) Publish(plans []Planned) State {
 			continue
 		}
 		c := p.Claim
-		c.Token = out.token(p.Netns, p.Network)
+		c.Token = out.newestToken(p.Netns, p.Network)
 		out = out.Add([]Planned{{Claim: c}}).RemovePending(p.Netns, p.Network)
 	}
 	return out
 }
 
-// token is the newest record's token for network in netns: the record of the attach that holds it.
-func (s State) token(netns uint64, network string) string {
+// Older records of the pair can still be retiring; the newest is the publishing attach's.
+func (s State) newestToken(netns uint64, network string) string {
 	for i := len(s.Pending) - 1; i >= 0; i-- {
 		if p := s.Pending[i]; p.Netns == netns && p.Network == network {
 			return p.Token

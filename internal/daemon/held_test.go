@@ -90,8 +90,6 @@ func tempFile(t *testing.T) *os.File {
 	return f
 }
 
-// complete holds the netns under the lock that publishes the claim, so no stop can drop the
-// claim before its netns is held.
 func TestStopAfterCompleteRemovesThroughHeldNetns(t *testing.T) {
 	s := reserveServer(t)
 	var removed []string

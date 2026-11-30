@@ -110,8 +110,8 @@ func removeOwned(rec claims.Pending, ns *os.File) (bool, error) {
 	return err == nil, err
 }
 
-// deleteClaimed deletes rec's device from ns. A claimed device left the host when its join moved
-// it, so unlike removeOwned this does not look there.
+// deleteClaimed skips the host check of removeOwned: a claimed device left the host when its join
+// moved it.
 func deleteClaimed(ns *os.File, rec claims.Pending) error {
 	if key, err := fileNsID(ns); err != nil || key.ino != rec.Netns {
 		return fmt.Errorf("netns %d: held fd is another netns", rec.Netns)

@@ -34,7 +34,7 @@ type Server struct {
 	retiring map[string]bool
 	// held keeps each claimed netns open, so a stop can remove its devices (ADR-0007).
 	held map[uint64]*os.File
-	// remove overrides removeOwned in tests.
+	// remove overrides removeOwned and deleteClaimed in tests.
 	remove func(claims.Pending) (bool, error)
 }
 

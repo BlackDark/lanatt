@@ -10,32 +10,29 @@ import (
 	"lanatt/internal/claims"
 )
 
-// holdLocked keeps ns open for the claims in netns. It reports whether it took ns: not when the
-// netns is already held or has no claim. Caller holds mu.
-func (s *Server) holdLocked(netns uint64, ns *os.File) bool {
-	if s.held[netns] != nil || !s.claimed(netns) {
-		return false
+// holdLocked owns ns: it closes ns when netns is already held or has no claim.
+func (s *Server) holdLocked(netns uint64, ns *os.File) {
+	if s.held[netns] != nil || !s.claimedLocked(netns) {
+		ns.Close()
+		return
 	}
 	if s.held == nil {
 		s.held = map[uint64]*os.File{}
 	}
 	s.held[netns] = ns
-	return true
 }
 
-// claimed reports whether a claim is in netns. Caller holds mu.
-func (s *Server) claimed(netns uint64) bool {
+func (s *Server) claimedLocked(netns uint64) bool {
 	return slices.ContainsFunc(s.state.Claims, func(c claims.Claim) bool { return c.Netns == netns })
 }
 
-// release is a held netns and the dropped claims whose devices are removed through it.
 type release struct {
 	ns     *os.File
 	claims []claims.Claim
 }
 
 // releaseLocked hands out the held netns of dropped claims. A netns other claims still use, as in
-// a pod, stays held and is handed out as a duplicate. Caller holds mu.
+// a pod, stays held and is handed out as a duplicate.
 func (s *Server) releaseLocked(dropped []claims.Claim) []release {
 	var order []uint64
 	byNetns := map[uint64][]claims.Claim{}
@@ -51,7 +48,7 @@ func (s *Server) releaseLocked(dropped []claims.Claim) []release {
 		if f == nil {
 			continue
 		}
-		if !s.claimed(netns) {
+		if !s.claimedLocked(netns) {
 			delete(s.held, netns)
 			out = append(out, release{ns: f, claims: byNetns[netns]})
 			continue
@@ -66,8 +63,8 @@ func (s *Server) releaseLocked(dropped []claims.Claim) []release {
 	return out
 }
 
-// dupCloexec duplicates f close-on-exec. ForkLock keeps a concurrent exec from inheriting the fd
-// between the dup and the flag, as package os does.
+// ForkLock keeps a concurrent exec from inheriting the fd between the dup and the flag, as package
+// os does.
 func dupCloexec(f *os.File) (*os.File, error) {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
@@ -79,10 +76,6 @@ func dupCloexec(f *os.File) (*os.File, error) {
 	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
-// removeReleased removes each released claim's device and closes the netns. The netns can
-// outlive its workload, for example while orphaned TCP sockets retransmit, and its device would
-// hold the MAC and address on the parent until then (ADR-0007). A device that is not removed
-// is logged and goes with its netns.
 func (s *Server) removeReleased(rs []release) {
 	for _, r := range rs {
 		for _, c := range r.claims {
@@ -97,7 +90,6 @@ func (s *Server) removeReleased(rs []release) {
 	}
 }
 
-// removeClaimed deletes c's device in ns. s.remove stands in for the kernel in tests.
 func (s *Server) removeClaimed(ns *os.File, c claims.Claim) error {
 	rec := claims.Pending{Claim: c, Token: c.Token}
 	if s.remove != nil {
@@ -107,7 +99,6 @@ func (s *Server) removeClaimed(ns *os.File, c claims.Claim) error {
 	return deleteClaimed(ns, rec)
 }
 
-// holdLive reopens the netns of each live claim after a restart, through its owner.
 func (s *Server) holdLive() {
 	for _, c := range s.state.Claims {
 		if s.held[c.Netns] != nil {
@@ -122,22 +113,29 @@ func (s *Server) holdLive() {
 	}
 }
 
-// openOwnerNetns opens c's netns through its owner, then checks that the owner is the same process.
 func openOwnerNetns(c claims.Claim) (*os.File, error) {
 	ns, err := os.Open(fmt.Sprintf("/proc/%d/ns/net", c.OwnerPid))
 	if err != nil {
 		return nil, err
 	}
-	id, err := fileNsID(ns)
-	if err == nil && id.ino != c.Netns {
-		err = fmt.Errorf("owner %d is in netns %d, not %d", c.OwnerPid, id.ino, c.Netns)
-	}
-	if start, serr := startTime(c.OwnerPid); err == nil && (serr != nil || start != c.OwnerStart) {
-		err = fmt.Errorf("owner %d is gone", c.OwnerPid)
-	}
-	if err != nil {
+	if err := checkOwnerNetns(c, ns); err != nil {
 		ns.Close()
 		return nil, err
 	}
 	return ns, nil
+}
+
+// The start time is read after the open, so a reused pid cannot pass with its own netns.
+func checkOwnerNetns(c claims.Claim, ns *os.File) error {
+	id, err := fileNsID(ns)
+	if err != nil {
+		return err
+	}
+	if id.ino != c.Netns {
+		return fmt.Errorf("owner %d is in netns %d, not %d", c.OwnerPid, id.ino, c.Netns)
+	}
+	if start, err := startTime(c.OwnerPid); err != nil || start != c.OwnerStart {
+		return fmt.Errorf("owner %d is gone", c.OwnerPid)
+	}
+	return nil
 }

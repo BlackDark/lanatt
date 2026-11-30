@@ -97,8 +97,8 @@ func (s *Server) complete(netns uint64, ns *os.File) error {
 		return err
 	}
 	delete(s.busy, netns)
-	if ns != nil && !s.holdLocked(netns, ns) {
-		ns.Close()
+	if ns != nil {
+		s.holdLocked(netns, ns)
 	}
 	return nil
 }
