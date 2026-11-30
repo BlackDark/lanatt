@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/BlackDark/lanatt/compare/v0.5.1...v0.5.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **daemon:** remove a stopped container's devices through its held netns ([#91](https://github.com/BlackDark/lanatt/issues/91)) ([193459c](https://github.com/BlackDark/lanatt/commit/193459c0e1e82369133f629c1b11b127b99decef))
+
 ## [0.5.1](https://github.com/BlackDark/lanatt/compare/v0.5.0...v0.5.1) (2026-11-30)
 
 
