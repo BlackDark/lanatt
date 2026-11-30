@@ -139,16 +139,17 @@ func TestInterfaceNames(t *testing.T) {
 func TestDropAndPrune(t *testing.T) {
 	s := admit(t, State{}, "c", 1, j1)
 	s = admit(t, s, "d", 2, wire.Join{Network: "a", Address: "10.254.1.3", MAC: "02:00:00:00:00:03"})
-	if got := s.Drop(1000, "c"); len(got.Claims) != 1 || got.Claims[0].ID != "d" {
+	if got, dropped := s.Drop(1000, "c"); len(got.Claims) != 1 || got.Claims[0].ID != "d" || len(dropped) != 1 || dropped[0].ID != "c" {
 		t.Errorf("drop: %+v", got)
 	}
-	if got := s.Drop(1001, "c"); len(got.Claims) != 2 {
+	if got, dropped := s.Drop(1001, "c"); len(got.Claims) != 2 || len(dropped) != 0 {
 		t.Errorf("another uid dropped a claim: %+v", got)
 	}
 	if got, dropped := s.Prune(func(c Claim) bool { return c.ID == "c" }); len(got.Claims) != 1 || got.Claims[0].ID != "c" || len(dropped) != 1 || dropped[0].ID != "d" {
 		t.Errorf("prune: %+v", got)
 	}
-	if _, err := Plan(s.Drop(1000, "c"), nets(t), 1000, "e", 3, []wire.Join{j1}); err != nil {
+	rest, _ := s.Drop(1000, "c")
+	if _, err := Plan(rest, nets(t), 1000, "e", 3, []wire.Join{j1}); err != nil {
 		t.Errorf("address not free after drop: %v", err)
 	}
 }

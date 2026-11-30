@@ -32,7 +32,9 @@ type Server struct {
 	degraded bool
 	// retiring holds the tokens whose removal is running: their netns and address stay held.
 	retiring map[string]bool
-	// remove overrides removeOwned in tests.
+	// held keeps each claimed netns open, so a stop can remove its devices (ADR-0007).
+	held map[uint64]*os.File
+	// remove overrides removeOwned and deleteClaimed in tests.
 	remove func(claims.Pending) (bool, error)
 }
 
@@ -55,11 +57,12 @@ func New(cfg config.Config) (*Server, error) {
 		return nil, err
 	}
 	log.Printf("claims: %d loaded, %d pending", len(st.Claims), len(st.Pending))
-	st = prune(st, boot)
+	st, _ = prune(st, boot)
 	if err := claims.Save(cfg.State, st); err != nil {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, boot: boot, state: st, conns: make(chan struct{}, maxConns)}
+	s.holdLive()
 	if err := s.recoverPending(); err != nil {
 		log.Printf("%v", err)
 	}
@@ -72,13 +75,13 @@ func prepareSocketDir(socket string) error {
 	return os.MkdirAll(filepath.Dir(socket), 0o755)
 }
 
-// prune drops the claims no live workload holds, and logs each one with its reason.
-func prune(s claims.State, boot string) claims.State {
+// prune drops the claims no live workload holds, logs each one with its reason, and returns them.
+func prune(s claims.State, boot string) (claims.State, []claims.Claim) {
 	out, dropped := s.Prune(LiveClaim(boot))
 	for _, c := range dropped {
 		log.Printf("dropped claim %s %s: %s", claims.ShortID(c.ID), claims.Addresses(c), DeadReason(c, boot))
 	}
-	return out
+	return out, dropped
 }
 
 // Listen opens the socket. Any local user may connect; peer credentials decide.

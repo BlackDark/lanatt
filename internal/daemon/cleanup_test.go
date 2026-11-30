@@ -270,16 +270,19 @@ func TestCompleteReplacesDurableIntentWithClaim(t *testing.T) {
 	s := reserveServer(t)
 	var calls int
 	s.remove = failingRemove(&calls)
-	intendOne(t, s, "c1", "10.254.1.2", "02:00:00:00:00:02", 1)
+	_, rec := intendOne(t, s, "c1", "10.254.1.2", "02:00:00:00:00:02", 1)
 	if len(s.state.Claims) != 0 || len(s.state.Pending) != 1 {
 		t.Fatalf("before complete: claims %v pending %v", s.state.Claims, s.state.Pending)
 	}
-	if err := s.complete(1); err != nil {
+	if err := s.complete(1, nil); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := claims.Load(s.cfg.State)
 	if err != nil || len(saved.Claims) != 1 || len(saved.Pending) != 0 {
 		t.Fatalf("after complete: claims %v pending %v, load error %v", saved.Claims, saved.Pending, err)
+	}
+	if saved.Claims[0].Token != rec.Token {
+		t.Fatalf("claim token %q, want the device's %q", saved.Claims[0].Token, rec.Token)
 	}
 }
 
@@ -291,7 +294,7 @@ func TestCompleteSaveFailureKeepsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.cfg.State = filepath.Join(blocker, "claims.json")
-	if err := s.complete(1); err == nil {
+	if err := s.complete(1, nil); err == nil {
 		t.Fatal("complete succeeded into a blocked directory")
 	}
 	if len(s.state.Pending) != 1 || s.state.Pending[0].Token != rec.Token {

@@ -62,7 +62,8 @@ The hook reads the OCI state on stdin and the annotation `io.lanatt.attachments`
 - IPv6 limits: static-only ULA attachments have LAN reachability and keep the parent MTU. With `allowSLAAC`, global connectivity depends on LAN router advertisements and upstream routing. lanatt does not configure a DNS resolver or run a DHCPv6 client.
 - A failed attach rolls back its new joins. Each device whose removal cannot be verified keeps a `pending` record. The daemon retries on startup, matching stop, or a conflicting attach. A conflicting attach is refused while cleanup is pending.
 - If the daemon cannot save state after verifying removal, it refuses further attaches until a save succeeds.
-- A stop drops the claim, but the old macvlan lives until the kernel frees its netns. On a quick restart the new device's MAC can still be in use on the parent. The join then waits up to the 20 s attach budget for the old netns to go. If it is still there, the start fails with `MAC <mac> is still in use on <parent>`, and the engine's restart policy retries.
+- A stop removes the container's devices. The daemon keeps each claimed netns open for this, because the netns can outlive its workload, for example while orphaned TCP sockets retransmit after a SIGKILL. The device would hold its MAC and address on the parent until then.
+- A device the stop could not remove, for example one claimed before the daemon restarted while its owner was gone, lives until the kernel frees its netns. A new join with its MAC then waits up to the 20 s attach budget. If the MAC is still in use, the start fails with `MAC <mac> is still in use on <parent>`, and the engine's restart policy retries.
 - The same join again is success. A different address, address6 or MAC for the same network and netns is refused. So is an address or address6 another netns holds on that network, and a MAC another attachment holds on the parent that attachment was made on, even if its network has been edited or removed since. A claim saved before parents were recorded has no known parent, so it blocks its MAC on every parent.
 
 ## Debugging claims
@@ -82,7 +83,7 @@ b7fbce2bed23  1001  lan      10.0.1.52  02:42:0a:00:01:34  lan0   4026532505  pr
 - `BOOT` is `this` for the current boot, `previous` for an earlier one, `unknown` for a legacy claim with no boot id.
 - `OWNER` is `pid/comm` of the owner while it is alive, a bare pid if its name cannot be read, or `none` when the claim is dead.
 - `REASON` is why a claim is dead: `other boot`, `owner gone`, `owner pid reused`, `netns changed`, or `no owner recorded`. `-` when alive.
-- `-json` prints an array of claim objects with every claim field (`id`, `uid`, `netns`, `network`, `parent`, `address`, `address6`, `mac`, `interface`, `boot_id`, `owner_pid`, `owner_start`), plus `alive`, `reason` (empty when alive) and `owner_comm`. The table's short id and labels are not used. An empty state prints `[]`.
+- `-json` prints an array of claim objects with every claim field (`id`, `uid`, `netns`, `network`, `parent`, `address`, `address6`, `mac`, `interface`, `boot_id`, `owner_pid`, `owner_start`, and `token`, the device's alias token, when set), plus `alive`, `reason` (empty when alive) and `owner_comm`. The table's short id and labels are not used. An empty state prints `[]`.
 
 ## Recovering pending cleanup
 

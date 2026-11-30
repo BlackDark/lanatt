@@ -87,7 +87,7 @@ func TestCompleteCommitsClaimAndDropsReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.complete(1); err != nil {
+	if err := s.complete(1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s.busy[1] != nil {
@@ -108,7 +108,7 @@ func TestCompletedClaimKeepsAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.complete(1); err != nil {
+	if err := s.complete(1, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Planned against the saved state directly: reserve would prune this fake owner first.
@@ -172,7 +172,7 @@ func TestCompleteFailureKeepsReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.cfg.State = filepath.Join(blocker, "claims.json")
-	if err := s.complete(1); err == nil {
+	if err := s.complete(1, nil); err == nil {
 		t.Fatal("complete saved into a blocked directory")
 	}
 	if s.busy[1] == nil || !slices.Contains(s.busy[1].plans, p[0]) {
@@ -189,7 +189,7 @@ func TestCompleteRefusesAfterStop(t *testing.T) {
 	if err := s.detach(1000, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.complete(1); err != errCancelled {
+	if err := s.complete(1, nil); err != errCancelled {
 		t.Fatalf("complete after stop: %v, want errCancelled", err)
 	}
 	if s.busy[1] == nil || !slices.Contains(s.busy[1].plans, p[0]) {
@@ -239,7 +239,7 @@ func TestStopRacingCompleteLeavesNoClaim(t *testing.T) {
 	completed, stopped := make(chan error, 1), make(chan error, 1)
 	go func() {
 		<-start
-		completed <- s.complete(1)
+		completed <- s.complete(1, nil)
 	}()
 	go func() {
 		<-start

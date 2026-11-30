@@ -20,9 +20,17 @@ Recovery searches for the target namespace through tasks, open descriptors and n
 
 If saving the removal of a pending record fails, the last durable state still contains the intent. The daemon refuses further attaches until it saves its updated state. See the [operator recovery procedure](../usage.md#recovering-pending-cleanup) for records that cannot be cleared automatically.
 
-## Attach timing
+## Stop
 
-A stop drops a completed claim at once. Its device is not removed: at poststop there is no pid, and the netns is usually unreachable. The device dies with the netns, which can outlive the stop, for example while the engine still holds a bind mount. A macvlan cannot go up while another macvlan on the parent has its MAC, so a restart can get `EADDRINUSE` at link-up although no claim holds the MAC. The join retries link-up until the join budget ends, then fails with an error that names the MAC and the parent.
+A netns can outlive its workload with no reference that userspace can see. Orphaned TCP sockets with unacknowledged data keep it alive while they retransmit, minutes after a SIGKILL. Its device stays up meanwhile: it holds the MAC on the parent, macvlan refuses a second device with that MAC, ipvlan refuses the address, and the old device still answers for the address. At poststop the hook has no pid, and a search cannot reach such a netns.
+
+So the daemon keeps the netns fd of each completed attach. A claim records its device's alias token. A stop drops the claims, removes their devices by token through the held fd, and closes it once no claim is left in the netns. A pod's other containers keep it held. Claims pruned for a dead owner are removed the same way before planning. After a restart the daemon reopens each live claim's netns through its owner. A removal that fails is logged and does not fail the stop: the device then goes with its netns.
+
+Holding the fd keeps the netns alive until the stop or the next prune. A workload whose stop never arrives keeps its netns until an attach prunes its claim.
+
+A device not removed this way, for example from a claim saved before tokens or pruned before the daemon reopened its netns, can still hold its MAC on the parent. A macvlan join then gets `EADDRINUSE` at link-up although no claim holds the MAC. It retries link-up until the join budget ends, then fails with an error that names the MAC and the parent.
+
+## Attach timing
 
 Conflicting cleanup runs during admission, before the join budget starts. The socket deadline limits the client's wait. It does not cancel daemon work, so admission can continue retrying cleanup after the client times out. The Linux daemon tests exercise this through a real socket with two conflicting records.
 
@@ -35,4 +43,5 @@ Conflicting cleanup runs during admission, before the join budget starts. The so
 - Detach by container id alone. Rejected: callers pick the id, so one user could name another's.
 - Keep a stopped claim as retiring until its netns is gone. Rejected: the daemon cannot see when an unreachable netns is freed, so the claim could outlive its device, and the start would still fail without a wait.
 - Look for a macvlan with the same MAC on the parent before link-up. Rejected: devices in other namespaces are not visible from the host.
+- Search for the old netns at the next attach and remove its device. Rejected: a netns held only by kernel references, such as orphaned sockets, has no task, fd or mount to find it through.
 - Delete every host link that matches the temporary naming pattern. Rejected: the name alone cannot establish ownership.

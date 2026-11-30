@@ -30,6 +30,9 @@ type Claim struct {
 	OwnerPid  int        `json:"owner_pid"`
 	// OwnerStart is the owner's start time, so a reused pid does not own the claim.
 	OwnerStart string `json:"owner_start"`
+	// Token is the device's alias token, so a stop can find the device. Empty in state saved
+	// before this field.
+	Token string `json:"token,omitempty"`
 }
 
 // Owner is the process and boot a new claim is made under.
@@ -250,16 +253,19 @@ func (s State) Add(plans []Planned) State {
 	return out
 }
 
-// Drop removes every claim uid made for container id.
-func (s State) Drop(uid uint32, id string) State {
+// Drop removes every claim uid made for container id and returns them.
+func (s State) Drop(uid uint32, id string) (State, []Claim) {
 	out := s.clone()
 	out.Claims = []Claim{}
+	var dropped []Claim
 	for _, c := range s.Claims {
 		if c.ID != id || c.UID != uid {
 			out.Claims = append(out.Claims, c)
+		} else {
+			dropped = append(dropped, c)
 		}
 	}
-	return out
+	return out, dropped
 }
 
 // Prune removes claims that alive rejects and returns them.

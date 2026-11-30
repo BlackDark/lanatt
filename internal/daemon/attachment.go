@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -35,7 +36,12 @@ func (s *Server) attach(uid uint32, req wire.Request) error {
 	if err != nil {
 		return err
 	}
-	defer t.ns.Close()
+	held := false
+	defer func() {
+		if !held {
+			t.ns.Close()
+		}
+	}()
 	plans, err := s.reserve(uid, req, t)
 	if err != nil {
 		return err
@@ -67,32 +73,33 @@ func (s *Server) attach(uid uint32, req wire.Request) error {
 			return s.abort(t.ns, joined, fmt.Errorf("network %q: %w", p.Network, err))
 		}
 	}
-	if err := s.complete(t.netns); err != nil {
+	if err := s.complete(t.netns, t.ns); err != nil {
 		return s.abort(t.ns, joined, err)
 	}
 	released = true
+	held = true
 	return nil
 }
 
 // complete ends an attach that joined everything: its records go in the same save that makes its
 // claims final. A stop that landed since the last join cancels it instead. A refused save leaves
-// the records, and the caller aborts. The check, save and release share one lock, so a stop is
-// either before the success or after it.
-func (s *Server) complete(netns uint64) error {
+// the records, and the caller aborts. The check, save, release and hold of ns share one lock, so a
+// stop is either before the success or after it, and then finds the netns held. On success
+// complete owns ns.
+func (s *Server) complete(netns uint64, ns *os.File) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.busy[netns]
 	if a == nil || a.stopped {
 		return errCancelled
 	}
-	next := s.state.Add(a.plans)
-	for _, p := range a.plans {
-		next = next.RemovePending(p.Netns, p.Network)
-	}
-	if err := s.commit(next); err != nil {
+	if err := s.commit(s.state.Publish(a.plans)); err != nil {
 		return err
 	}
 	delete(s.busy, netns)
+	if ns != nil {
+		s.holdLocked(netns, ns)
+	}
 	return nil
 }
 
@@ -100,51 +107,57 @@ func (s *Server) complete(netns uint64) error {
 // time, so a retry cannot see a half-made attachment as already in place.
 func (s *Server) reserve(uid uint32, req wire.Request, t target) ([]claims.Planned, error) {
 	s.mu.Lock()
-	conflicts, err := s.admitLocked(req, t.netns)
+	conflicts, released, err := s.admitLocked(req, t.netns)
+	var plans []claims.Planned
+	if err == nil && len(conflicts) == 0 {
+		plans, err = s.planLocked(uid, req, t)
+	}
+	s.mu.Unlock()
+	s.removeReleased(released)
 	if err != nil {
-		s.mu.Unlock()
 		return nil, err
 	}
 	if len(conflicts) > 0 {
-		s.mu.Unlock()
 		if err := s.retire(conflicts); err != nil {
 			return nil, err
 		}
 		return s.reserve(uid, req, t)
 	}
-	defer s.mu.Unlock()
-	return s.planLocked(uid, req, t)
+	return plans, nil
 }
 
 // admitLocked checks what planning needs: the netns is free, the state is saved, and it returns
-// the records req conflicts with. A conflicting record on a busy netns refuses req. Caller holds mu.
-func (s *Server) admitLocked(req wire.Request, netns uint64) ([]claims.Pending, error) {
+// the records req conflicts with and the netns that pruned claims released. A conflicting record
+// on a busy netns refuses req. Caller holds mu.
+func (s *Server) admitLocked(req wire.Request, netns uint64) ([]claims.Pending, []release, error) {
 	if s.busy[netns] != nil {
-		return nil, errors.New("an attach to this netns is already in progress")
+		return nil, nil, errors.New("an attach to this netns is already in progress")
 	}
 	if s.degraded {
 		if err := s.save(); err != nil {
-			return nil, fmt.Errorf("state not saved, refusing attaches: %w", err)
+			return nil, nil, fmt.Errorf("state not saved, refusing attaches: %w", err)
 		}
 	}
 	// A netns inode can be reused, so a dead workload's claim must not look like this one's.
-	if err := s.commit(prune(s.state, s.boot)); err != nil {
-		return nil, err
+	next, dropped := prune(s.state, s.boot)
+	if err := s.commit(next); err != nil {
+		return nil, nil, err
 	}
+	released := s.releaseLocked(dropped)
 	var conflicts []claims.Pending
 	for _, rec := range s.state.Pending {
 		if !s.conflicts(rec, req, netns) {
 			continue
 		}
 		if s.retiring[rec.Token] {
-			return nil, fmt.Errorf("cleanup pending for %s: removal in progress", claims.ShortID(rec.ID))
+			return nil, released, fmt.Errorf("cleanup pending for %s: removal in progress", claims.ShortID(rec.ID))
 		}
 		if s.busy[rec.Netns] != nil {
-			return nil, fmt.Errorf("cleanup pending for %s: an attach to its netns is in progress", claims.ShortID(rec.ID))
+			return nil, released, fmt.Errorf("cleanup pending for %s: an attach to its netns is in progress", claims.ShortID(rec.ID))
 		}
 		conflicts = append(conflicts, rec)
 	}
-	return conflicts, nil
+	return conflicts, released, nil
 }
 
 // planLocked plans req and holds its joins as pending. Caller holds mu.
@@ -209,10 +222,12 @@ func (s *Server) detach(uid uint32, id string) error {
 		}
 	}
 	// Records of an attach still running are left to that attach.
-	if err := s.commit(s.state.Drop(uid, id)); err != nil {
+	next, dropped := s.state.Drop(uid, id)
+	if err := s.commit(next); err != nil {
 		s.mu.Unlock()
 		return err
 	}
+	released := s.releaseLocked(dropped)
 	var recs []claims.Pending
 	for _, rec := range s.state.Pending {
 		if rec.UID == uid && rec.ID == id && s.busy[rec.Netns] == nil {
@@ -220,5 +235,6 @@ func (s *Server) detach(uid uint32, id string) error {
 		}
 	}
 	s.mu.Unlock()
+	s.removeReleased(released)
 	return s.retire(recs)
 }

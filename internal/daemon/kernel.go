@@ -104,12 +104,10 @@ func configure(ns *os.File, n config.Network, p claims.Planned, tmp string, unti
 	return undo, err
 }
 
-// macBusyPoll is how often a link-up refused for a busy MAC is tried again.
 const macBusyPoll = 500 * time.Millisecond
 
-// linkUp sets the interface up. Macvlan refuses to go up while another macvlan on the parent has
-// its MAC. After a restart that is usually the previous workload's device, still alive in a netns
-// the kernel has not freed yet, so the up is retried up to the deadline until.
+// linkUp waits out a busy MAC: macvlan refuses to go up while another macvlan on the parent has
+// it, such as a device left in a netns the kernel has not freed yet (ADR-0007).
 func linkUp(ns *os.File, n config.Network, p claims.Planned, until time.Time) error {
 	up := func() error {
 		_, err := inNetns(ns, "link", "set", "dev", p.Interface, "up")
@@ -125,7 +123,6 @@ func linkUp(ns *os.File, n config.Network, p claims.Planned, until time.Time) er
 	return err
 }
 
-// retryWhileMACBusy calls up until it stops failing with a busy MAC, or until no retry fits before until.
 func retryWhileMACBusy(up func() error, until time.Time, now func() time.Time, sleep func(time.Duration)) error {
 	for {
 		err := up()

@@ -110,6 +110,20 @@ func removeOwned(rec claims.Pending, ns *os.File) (bool, error) {
 	return err == nil, err
 }
 
+// deleteClaimed skips the host check of removeOwned: a claimed device left the host when its join
+// moved it.
+func deleteClaimed(ns *os.File, rec claims.Pending) error {
+	if key, err := fileNsID(ns); err != nil || key.ino != rec.Netns {
+		return fmt.Errorf("netns %d: held fd is another netns", rec.Netns)
+	}
+	name, ok, err := findOwned(ns, rec, "")
+	if err != nil || !ok {
+		return err
+	}
+	_, err = inNetns(ns, "link", "del", "dev", name)
+	return err
+}
+
 // openNetns searches for a usable reference. Missing tasks and inaccessible entries can
 // be skipped because a search miss always retains the record.
 func openNetns(ino uint64) (*os.File, error) {
