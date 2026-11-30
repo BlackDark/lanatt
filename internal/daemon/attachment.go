@@ -108,21 +108,22 @@ func (s *Server) complete(netns uint64, ns *os.File) error {
 func (s *Server) reserve(uid uint32, req wire.Request, t target) ([]claims.Planned, error) {
 	s.mu.Lock()
 	conflicts, released, err := s.admitLocked(req, t.netns)
-	// Deferred before the unlock below, so it runs after it: device removal stays outside mu.
-	defer s.removeReleased(released)
+	var plans []claims.Planned
+	if err == nil && len(conflicts) == 0 {
+		plans, err = s.planLocked(uid, req, t)
+	}
+	s.mu.Unlock()
+	s.removeReleased(released)
 	if err != nil {
-		s.mu.Unlock()
 		return nil, err
 	}
 	if len(conflicts) > 0 {
-		s.mu.Unlock()
 		if err := s.retire(conflicts); err != nil {
 			return nil, err
 		}
 		return s.reserve(uid, req, t)
 	}
-	defer s.mu.Unlock()
-	return s.planLocked(uid, req, t)
+	return plans, nil
 }
 
 // admitLocked checks what planning needs: the netns is free, the state is saved, and it returns
