@@ -25,8 +25,8 @@ var errCancelled = errors.New("attach cancelled by a stop for the same container
 // join can take DAD time, so no new join starts after attachBudget.
 var errTimedOut = errors.New("attach ran past its time budget")
 
-// attachBudget bounds when a join may start. A join is one DAD wait plus a few ip calls, so one
-// that starts in budget normally ends well before the 30s deadline.
+// attachBudget bounds when a join may start and how long its link-up waits out a busy MAC. After
+// that a join is one DAD wait plus a few ip calls, so it normally ends before the 30s deadline.
 const attachBudget = 20 * time.Second
 
 func (s *Server) attach(uid uint32, req wire.Request) error {
@@ -60,7 +60,7 @@ func (s *Server) attach(uid uint32, req wire.Request) error {
 		if err != nil {
 			return s.abort(t.ns, joined, err)
 		}
-		undo, err := join(t.ns, s.cfg.Networks[p.Network], p, rec.Temp, rec.Token)
+		undo, err := join(t.ns, s.cfg.Networks[p.Network], p, rec.Temp, rec.Token, until)
 		// Recorded even when join failed: its device may exist and must be found by token.
 		joined = append(joined, joinedPlan{undo: undo, rec: rec})
 		if err != nil {

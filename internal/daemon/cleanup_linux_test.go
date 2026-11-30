@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"syscall"
 	"testing"
+	"time"
 
 	"lanatt/internal/claims"
 	"lanatt/internal/config"
@@ -80,7 +81,7 @@ func TestRemoveOwnedAfterFailedMove(t *testing.T) {
 	rec := claims.Pending{Token: token, Temp: "lt" + token[:12]}
 	p := claims.Planned{Claim: claims.Claim{MAC: "02:42:00:00:00:01"}}
 	n := config.Network{Parent: parent, Driver: config.DriverMacvlan}
-	if _, err := join(invalid, n, p, rec.Temp, rec.Token); err == nil {
+	if _, err := join(invalid, n, p, rec.Temp, rec.Token, time.Now()); err == nil {
 		t.Fatal("move into an invalid namespace succeeded")
 	}
 	if _, found, err := findOwned(nil, rec, rec.Temp); err != nil || !found {

@@ -322,6 +322,29 @@ netns "$U"; S9=$NSPID
 check "SLAAC join still refuses a duplicate static address" "! hook $U create slaac-duplicate $S9 '[{\"network\":\"slaac\",\"address\":\"10.254.1.84\",\"mac\":\"02:42:0a:fe:01:84\",\"address6\":\"fd77:255:62::84\"}]'"
 check "duplicate static address refusal is from DAD" "grep -q 'address6 fd77:255:62::84 is already in use' '$WORK/hook.err'"
 
+# 23. A restart while the old netns outlives its stop: the old device keeps the MAC on the parent.
+# The join waits until that netns goes, or names the MAC and parent once the budget runs out.
+old_netns_held() {
+  netns "$U"; local old=$NSPID
+  hook "$U" create "$1" "$old" "$(join "$2" "$3")" || return 1
+  nsenter -t "$old" --net sleep 300 &
+  HOLD=$!; PIDS+=("$HOLD"); sleep 0.3
+  kill "$old"; sleep 0.3
+  hook "$U" stop "$1" 0 "$(join "$2" "$3")" && nsenter -t "$HOLD" --net ip link show lan0 | grep -q "$3"
+}
+check "old netns holds the MAC after stop" "old_netns_held co1 10.254.1.11 02:42:0a:fe:01:a1"
+(sleep 3; kill "$HOLD") &
+netns "$U"; P=$NSPID
+check "restart waits out the old netns" "hook $U create cp1 $P '$(join 10.254.1.11 02:42:0a:fe:01:a1)'"
+check "restart has the pinned MAC" "in_ns $P link show lan0 | grep -q 02:42:0a:fe:01:a1"
+check "second old netns holds the MAC after stop" "old_netns_held co2 10.254.1.12 02:42:0a:fe:01:a2"
+netns "$U"; P2=$NSPID
+check "restart refused once the wait runs out" "! hook $U create cp2 $P2 '$(join 10.254.1.12 02:42:0a:fe:01:a2)'"
+check "refusal names the MAC and parent" "grep -q 'MAC 02:42:0a:fe:01:a2 is still in use on $PARENT' '$WORK/hook.err'"
+check "refused restart leaves no device" "! in_ns $P2 link show lan0 >/dev/null 2>&1"
+check "refused restart writes no claim" "! grep -q 02:42:0a:fe:01:a2 '$STATE'"
+kill "$HOLD"
+
 echo
 echo "hook errors seen:"; sed 's/^/  /' "$WORK/hook.err"
 echo "$pass passed, $fail failed"

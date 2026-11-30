@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"lanatt/internal/claims"
 	"lanatt/internal/config"
@@ -116,6 +119,34 @@ func TestSLAACDefaultPolicy(t *testing.T) {
 			}
 			if settings["accept_ra_defrtr"] != wantRouter {
 				t.Errorf("unexpected RA default policy: %v", settings)
+			}
+		})
+	}
+}
+
+func TestRetryWhileMACBusy(t *testing.T) {
+	busy := errors.New("ip link set dev lan0 up: exit status 2: RTNETLINK answers: Address already in use")
+	start := time.Unix(0, 0)
+	cases := map[string]struct {
+		results   []error
+		budget    time.Duration
+		wantCalls int
+		wantErr   error
+	}{
+		"freed within the bound":   {[]error{busy, busy, nil}, 5 * time.Second, 3, nil},
+		"bound runs out":           {[]error{busy, busy, busy, busy, busy}, 1500 * time.Millisecond, 4, busy},
+		"other errors not retried": {[]error{errors.New("no such device")}, 5 * time.Second, 1, errors.New("no such device")},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			clock, calls := start, 0
+			up := func() error { calls++; return c.results[calls-1] }
+			err := retryWhileMACBusy(up, start.Add(c.budget), func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) })
+			if calls != c.wantCalls {
+				t.Errorf("calls = %d, want %d", calls, c.wantCalls)
+			}
+			if fmt.Sprint(err) != fmt.Sprint(c.wantErr) {
+				t.Errorf("err = %v, want %v", err, c.wantErr)
 			}
 		})
 	}
