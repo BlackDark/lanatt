@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/BlackDark/lanatt/compare/v0.5.0...v0.5.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **daemon:** wait out a MAC still held by the previous netns ([#89](https://github.com/BlackDark/lanatt/issues/89)) ([6a82913](https://github.com/BlackDark/lanatt/commit/6a829134c4d76b9be4f5ed4b511443bc5ff4b840))
+
 ## [0.5.0](https://github.com/BlackDark/lanatt/compare/v0.4.0...v0.5.0) (2026-11-13)
 
 
