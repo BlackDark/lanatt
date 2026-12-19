@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Pure Go, CGO off: cross-compiled on the builder platform, no emulation.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-trixie@sha256:261318a21dda88645cf53c3b637541e430b830b17fe6254b4efad80d352934d2 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-trixie@sha256:7431b4b97b9492df0caa432bb1ea7f2c82c7018d2f7a19ae682695d521b74ac2 AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
