@@ -573,3 +573,16 @@ func TestPlanLeavesClaimBackingArrayIntact(t *testing.T) {
 		t.Fatalf("planning changed caller state: %v, %v", backing, s.Pending)
 	}
 }
+
+func TestPruneDoesNotAliasPending(t *testing.T) {
+	orig := pendingRec(3, "a", "tok1")
+	s := State{Claims: []Claim{{ID: "c1"}}, Pending: []Pending{orig}}
+	pruned, dropped := s.Prune(func(Claim) bool { return false })
+	if len(dropped) != 1 || len(pruned.Claims) != 0 {
+		t.Fatalf("pruned=%+v dropped=%+v", pruned, dropped)
+	}
+	pruned.Pending[0].Token = "mutated"
+	if s.Pending[0].Token != orig.Token {
+		t.Fatalf("Prune aliased Pending slice: got %q, want %q", s.Pending[0].Token, orig.Token)
+	}
+}

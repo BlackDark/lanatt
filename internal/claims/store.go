@@ -25,9 +25,14 @@ func Load(path string) (State, error) {
 	return s, nil
 }
 
+// ErrDirSync wraps an error syncing the state directory after the file rename already succeeded.
+// Callers must treat the new state as installed on disk.
+var ErrDirSync = errors.New("sync state directory")
+
 // Save writes the state file atomically.
 func Save(path string, s State) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(s, jsontext.WithIndent("  "))
@@ -47,7 +52,27 @@ func Save(path string, s State) error {
 		err = cerr
 	}
 	if err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("%w: %w", ErrDirSync, err)
+	}
+	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
