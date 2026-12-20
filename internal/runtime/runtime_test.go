@@ -12,6 +12,11 @@ func TestBundle(t *testing.T) {
 	}{
 		{[]string{"--root", "/r", "--log", "/l", "create", "--bundle", "/b", "--pid-file", "/p", "id"}, "/b"},
 		{[]string{"create", "-b", "rel", "id"}, "/cwd/rel"},
+		{[]string{"create", "-b=/b3", "id"}, "/b3"},
+		{[]string{"create", "-b=rel2", "id"}, "/cwd/rel2"},
+		{[]string{"create", "-b=/old", "-b", "/new", "id"}, "/new"},
+		{[]string{"create", "--pid-file", "-b=oops", "-b", "/new", "id"}, "/new"},
+		{[]string{"create", "--", "-b", "/ignored", "id"}, "/cwd"},
 		{[]string{"create", "--bundle=/b2", "id"}, "/b2"},
 		{[]string{"create", "id"}, "/cwd"},
 		{[]string{"--root", "/r", "start", "id"}, ""},

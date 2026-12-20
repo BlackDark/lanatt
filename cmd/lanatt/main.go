@@ -60,6 +60,9 @@ func runDaemon(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
 		return err
@@ -68,12 +71,14 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
+	defer srv.Close()
 	ln, err := srv.Listen()
 	if err != nil {
 		return err
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sig)
 	go func() {
 		<-sig
 		ln.Close()
@@ -89,6 +94,9 @@ func runClaims(args []string) error {
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -119,6 +127,9 @@ func runHook(args []string) error {
 	socket := fs.String("socket", wire.DefaultSocket, "daemon socket")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
 	return hook.Run(args[0], os.Stdin, func(req wire.Request) error {
 		return wire.Call(*socket, req, 30*time.Second)

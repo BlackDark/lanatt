@@ -52,15 +52,32 @@ func Bundle(args []string, cwd string) string {
 		return ""
 	}
 	rest := args[create+1:]
-	for i, a := range rest {
-		switch {
-		case (a == "--bundle" || a == "-b") && i+1 < len(rest):
-			return absolute(rest[i+1], cwd)
-		case len(a) > 9 && a[:9] == "--bundle=":
-			return absolute(a[9:], cwd)
+	bundle := ""
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if a == "--" {
+			break
+		}
+		switch a {
+		case "--bundle", "-b":
+			if i+1 < len(rest) {
+				i++
+				bundle = rest[i]
+			}
+		case "--pid-file", "--console-socket", "--preserve-fds":
+			i++
+		default:
+			if p, ok := strings.CutPrefix(a, "--bundle="); ok && p != "" {
+				bundle = p
+			} else if p, ok := strings.CutPrefix(a, "-b="); ok && p != "" {
+				bundle = p
+			}
 		}
 	}
-	return cwd
+	if bundle == "" {
+		return cwd
+	}
+	return absolute(bundle, cwd)
 }
 
 func absolute(p, cwd string) string {
@@ -92,22 +109,25 @@ func InjectHooks(config []byte, self, socket string) ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("config.json hooks: %w", err)
 		}
 	}
-	for stage, name := range map[string]string{"createRuntime": "create", "poststop": "stop"} {
+	for _, h := range []struct{ stage, name string }{
+		{"createRuntime", "create"},
+		{"poststop", "stop"},
+	} {
 		var list []map[string]any
-		if raw, ok := hooks[stage]; ok {
+		if raw, ok := hooks[h.stage]; ok {
 			if err := json.Unmarshal(raw, &list); err != nil {
-				return nil, false, fmt.Errorf("config.json hooks.%s: %w", stage, err)
+				return nil, false, fmt.Errorf("config.json hooks.%s: %w", h.stage, err)
 			}
 		}
 		list = append(list, map[string]any{
 			"path": self,
-			"args": []string{"lanatt", "hook", name, "-socket", socket},
+			"args": []string{"lanatt", "hook", h.name, "-socket", socket},
 		})
 		b, err := json.Marshal(list, json.Deterministic(true))
 		if err != nil {
 			return nil, false, err
 		}
-		hooks[stage] = b
+		hooks[h.stage] = b
 	}
 	b, err := json.Marshal(hooks, json.Deterministic(true))
 	if err != nil {
