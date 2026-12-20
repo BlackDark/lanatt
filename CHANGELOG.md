@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.3](https://github.com/BlackDark/lanatt/compare/v0.5.2...v0.5.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cli,runtime:** reject unexpected CLI arguments and support -b= in Bundle ([3c7ae5b](https://github.com/BlackDark/lanatt/commit/3c7ae5b2fb497cad59acbdd9e846e0f259007f8e))
+
+
+### Refactoring
+
+* **claims:** keep State.Prune immutable, streamline Publish, and harden Save ([8bde568](https://github.com/BlackDark/lanatt/commit/8bde5682815ad652656664aae24c16e601dc484b))
+* **daemon,cnijournal:** drain in-flight connections on shutdown and tighten helpers ([501736c](https://github.com/BlackDark/lanatt/commit/501736cd57110fbfcfc52afc39067064270e191d))
+* **daemon:** migrate cleanup.go to encoding/json/v2 ([3df6882](https://github.com/BlackDark/lanatt/commit/3df6882860068d9935f5e9af98a8df278754ac22))
+
 ## [0.5.2](https://github.com/BlackDark/lanatt/compare/v0.5.1...v0.5.2) (2026-11-30)
 
 
