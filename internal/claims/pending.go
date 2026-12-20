@@ -21,12 +21,7 @@ func (s State) AddPending(rec Pending) State {
 // attach that holds the netns: a retire may still hold a record of the pair, so RemoveToken.
 func (s State) RemovePending(netns uint64, network string) State {
 	out := s.clone()
-	out.Pending = out.Pending[:0]
-	for _, p := range s.Pending {
-		if p.Netns != netns || p.Network != network {
-			out.Pending = append(out.Pending, p)
-		}
-	}
+	out.Pending = dropPending(out.Pending, netns, network)
 	return out
 }
 
@@ -45,16 +40,27 @@ func (s State) RemoveToken(token string) State {
 
 // Publish makes the claims of plans final. Each takes the token of its pending record, which goes.
 func (s State) Publish(plans []Planned) State {
-	out := s
+	out := s.clone()
 	for _, p := range plans {
 		if p.Existing {
 			continue
 		}
 		c := p.Claim
 		c.Token = out.newestToken(p.Netns, p.Network)
-		out = out.Add([]Planned{{Claim: c}}).RemovePending(p.Netns, p.Network)
+		out.Claims = append(out.Claims, c)
+		out.Pending = dropPending(out.Pending, p.Netns, p.Network)
 	}
 	return out
+}
+
+func dropPending(pending []Pending, netns uint64, network string) []Pending {
+	kept := pending[:0]
+	for _, p := range pending {
+		if p.Netns != netns || p.Network != network {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
 
 // Older records of the pair can still be retiring; the newest is the publishing attach's.

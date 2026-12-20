@@ -2,6 +2,7 @@
 package claims
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -207,6 +208,8 @@ func joinMAC(n config.Network, s string) (string, error) {
 	return parseMAC(s)
 }
 
+var zeroMAC [6]byte
+
 func parseMAC(s string) (string, error) {
 	hw, err := net.ParseMAC(s)
 	if err != nil || len(hw) != 6 {
@@ -215,7 +218,7 @@ func parseMAC(s string) (string, error) {
 	if hw[0]&1 != 0 {
 		return "", fmt.Errorf("MAC %s is multicast", hw)
 	}
-	if string(hw) == string(make([]byte, 6)) {
+	if bytes.Equal(hw, zeroMAC[:]) {
 		return "", fmt.Errorf("MAC %s is all zeros", hw)
 	}
 	return hw.String(), nil
@@ -270,7 +273,8 @@ func (s State) Drop(uid uint32, id string) (State, []Claim) {
 
 // Prune removes claims that alive rejects and returns them.
 func (s State) Prune(alive func(Claim) bool) (State, []Claim) {
-	out := State{Claims: []Claim{}, Pending: s.Pending}
+	out := s.clone()
+	out.Claims = []Claim{}
 	var dropped []Claim
 	for _, c := range s.Claims {
 		if alive(c) {
