@@ -128,7 +128,7 @@ func (s *Server) commitForced(next claims.State) error {
 
 // save writes the state. A failure marks the server degraded until a later save succeeds.
 func (s *Server) save() error {
-	if err := claims.Save(s.cfg.State, s.state); err != nil {
+	if err := s.saveToDisk(s.state); err != nil {
 		s.degraded = true
 		return err
 	}

@@ -116,7 +116,7 @@ func restoreDefaults(ns *os.File, dev string, written map[string][]string) error
 // lifetimes are dropped: they are not part of a route's spec.
 func parseRoutes(out string) [][]string {
 	var routes [][]string
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 {
 			continue

@@ -295,9 +295,11 @@ func write(path string, r Record) error {
 		err = cerr
 	}
 	if err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	return syncDir(filepath.Dir(path))

@@ -130,3 +130,14 @@ func TestCompleteClosesFdOfHeldNetns(t *testing.T) {
 		t.Fatal("second fd not closed")
 	}
 }
+
+func TestServerCloseClosesHeldNetns(t *testing.T) {
+	s, f, _ := heldServer(t, heldClaim("c1", "tok1"))
+	s.Close()
+	if s.held != nil {
+		t.Fatalf("held not cleared: %v", s.held)
+	}
+	if err := f.Close(); err == nil {
+		t.Fatal("held netns fd not closed")
+	}
+}

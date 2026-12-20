@@ -208,7 +208,7 @@ func openIfNetns(path string, key nsKey) *os.File {
 // parseNsfsMounts picks the mount points of nsfs entries in mountinfo output.
 func parseNsfsMounts(out string) []string {
 	var mounts []string
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		left, right, ok := strings.Cut(line, " - ")
 		if !ok {
 			continue
