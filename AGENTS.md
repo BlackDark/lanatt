@@ -6,6 +6,9 @@ Root daemon that gives a rootless workload its own presence on a LAN. Domain wor
 
 `mise run check` green before every commit.
 
+CI time is a cost: after touching `.github/workflows/`, deps or the build, check the run's job timings.
+New slow step → cache it (main saves, PRs restore, key on the lockfile), skip it by path, or run jobs in parallel. Pattern: https://github.com/BlackDark/agent-presets/blob/main/snippets/ci.yml
+
 ## Agent skills
 
 ### Issue tracker
@@ -22,12 +25,15 @@ Single-context: root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
 
 ## Stack
 
-Follows https://github.com/BlackDark/agent-presets/blob/main/stack/core.md.
+Presets: https://github.com/BlackDark/agent-presets (aligned 2026-12-20; read `stack/core.md` or the relevant preset when choosing a new library/pattern or when asked to align with presets — bump the date after aligning; do not fetch during routine edits).
 Deviations:
 - Go instead of TypeScript. This is a privileged host daemon with no UI; see `docs/adr/0004-go.md`.
 - OCI image although the daemon manages the host: it runs with `--network host --pid host`, `NET_ADMIN SYS_ADMIN SYS_PTRACE`, AppArmor unconfined, read-only. The runtime is `debian:trixie-slim`, not distroless, because the daemon runs `ip` and `nsenter`.
 - No version file: release-please keeps the version in `.release-please-manifest.json`. Merging its release PR tags `vX.Y.Z`, then `release.yml` publishes the image.
 - One runner builds both image targets: Go cross-compiles natively, and only the final `apt-get` runs under QEMU. No native arm64 runner.
+- Inline `actionlint`, `zizmor`, and `renovate-config` jobs in `ci.yml` instead of calling `BlackDark/agent-presets/.github/workflows/lint.yml`: the repo's Actions allowlist permits `jdx/mise-action`, not `BlackDark/agent-presets` or `zizmorcore/zizmor-action`.
+Own code instead of a library: none.
+Size budget: none.
 
 ## Map
 
@@ -54,11 +60,12 @@ Same PR, only what the change touches:
 
 ## Code style
 
+- Reuse first: existing repo code → installed deps → stdlib/platform → propose an established library → own code (ask first; record under Stack). Domain logic and thin glue (not replacing a library) need no proposal.
 - Data in, data out: pure functions, side effects (I/O, time, randomness) at the edges and passed in.
 - Expected failures are values (`error` in Go); panic for bugs only.
 - Composition over inheritance: no class hierarchies. Go methods are fine.
 - Small units: split a file past ~400 lines, a function past ~60.
-- Names explain what, comments explain why.
+- Comments only for constraints the code can't show (workaround, external limit, invariant) or machine-read directives (lint ignores, `# renovate:`, conventional doc comments); never restate what the code does.
 - Refactors keep behaviour and land in their own commit.
 
 ## Stewardship
@@ -71,7 +78,8 @@ You own the codebase's health, not only the task: leave every touched area clean
 ## Git
 
 - Conventional Commits. One topic per PR.
-- Merge: rebase when the commits are logically separate, squash otherwise.
+- Merge: rebase when multiple commits are logically separate and clean (rebase onto base before merging), squash otherwise.
+- GitHub PRs with CodeRabbit: wait until CodeRabbit finishes before merging. Let CodeRabbit resolve every review thread itself (fix valid comments or reply to clarify; it still responds while rate-limited). Once all its threads are resolved and CodeRabbit is rate-limited, you may dismiss its review and merge.
 - PR already merged → branch anew from `origin/main`, open a new PR.
 - Force-push: `--force-with-lease` on own branches only.
 

@@ -8,7 +8,8 @@ zizmor = "1.33.1"
 description = "Everything CI checks"
 run = """
 set -eu
-test -z "$(gofmt -l .)"
+files=$(gofmt -l .)
+test -z "$files"
 pkgs=$(go list ./...)
 if [ -n "$pkgs" ]; then
   go vet ./...
