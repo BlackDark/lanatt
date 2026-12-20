@@ -109,6 +109,9 @@ func procUID(pid int) (uint32, error) {
 			return uint32(uid), err
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return 0, err
+	}
 	return 0, fmt.Errorf("pid %d: no Uid line", pid)
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -199,18 +200,21 @@ func waitDAD(ns *os.File, iface string, addr netip.Addr) error {
 // dadState reads addr's flags from `ip -6 addr show` output: "dadfailed", "tentative",
 // "missing", or "" once it is preferred.
 func dadState(out string, addr netip.Addr) string {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 2 || f[0] != "inet6" || !strings.HasPrefix(f[1], addr.String()+"/") {
+		if len(f) < 2 || f[0] != "inet6" {
 			continue
 		}
-		for _, flag := range f {
-			if flag == "dadfailed" {
-				return "dadfailed"
-			}
-			if flag == "tentative" {
-				return "tentative"
-			}
+		p, err := netip.ParsePrefix(f[1])
+		if err != nil || p.Addr() != addr {
+			continue
+		}
+		flags := f[2:]
+		if slices.Contains(flags, "dadfailed") {
+			return "dadfailed"
+		}
+		if slices.Contains(flags, "tentative") {
+			return "tentative"
 		}
 		return ""
 	}

@@ -106,24 +106,25 @@ func (s *Server) complete(netns uint64, ns *os.File) error {
 // reserve plans req under mu and holds the new joins as pending. One netns runs one attach at a
 // time, so a retry cannot see a half-made attachment as already in place.
 func (s *Server) reserve(uid uint32, req wire.Request, t target) ([]claims.Planned, error) {
-	s.mu.Lock()
-	conflicts, released, err := s.admitLocked(req, t.netns)
-	var plans []claims.Planned
-	if err == nil && len(conflicts) == 0 {
-		plans, err = s.planLocked(uid, req, t)
-	}
-	s.mu.Unlock()
-	s.removeReleased(released)
-	if err != nil {
-		return nil, err
-	}
-	if len(conflicts) > 0 {
+	for {
+		s.mu.Lock()
+		conflicts, released, err := s.admitLocked(req, t.netns)
+		var plans []claims.Planned
+		if err == nil && len(conflicts) == 0 {
+			plans, err = s.planLocked(uid, req, t)
+		}
+		s.mu.Unlock()
+		s.removeReleased(released)
+		if err != nil {
+			return nil, err
+		}
+		if len(conflicts) == 0 {
+			return plans, nil
+		}
 		if err := s.retire(conflicts); err != nil {
 			return nil, err
 		}
-		return s.reserve(uid, req, t)
 	}
-	return plans, nil
 }
 
 // admitLocked checks what planning needs: the netns is free, the state is saved, and it returns

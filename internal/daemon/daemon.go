@@ -36,6 +36,8 @@ type Server struct {
 	held map[uint64]*os.File
 	// remove overrides removeOwned and deleteClaimed in tests.
 	remove func(claims.Pending) (bool, error)
+	// saveState overrides claims.Save in tests.
+	saveState func(string, claims.State) error
 }
 
 const (
@@ -103,8 +105,10 @@ func (s *Server) Listen() (net.Listener, error) {
 	return ln, nil
 }
 
-// Serve handles connections until ln is closed.
+// Serve handles connections until ln is closed, then waits for in-flight requests to finish.
 func (s *Server) Serve(ln net.Listener) error {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		conn, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -114,10 +118,23 @@ func (s *Server) Serve(ln net.Listener) error {
 			return err
 		}
 		s.conns <- struct{}{}
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			defer func() { <-s.conns }()
 			s.serveConn(conn)
 		}()
+	}
+}
+
+// Close releases all held netns file descriptors.
+func (s *Server) Close() {
+	s.mu.Lock()
+	held := s.held
+	s.held = nil
+	s.mu.Unlock()
+	for _, f := range held {
+		f.Close()
 	}
 }
 
@@ -164,9 +181,24 @@ func (s *Server) handle(uid uint32, req wire.Request) error {
 	}
 }
 
-// commit saves next and makes it the state. A refused save changes nothing.
+func (s *Server) saveToDisk(st claims.State) error {
+	if s.saveState != nil {
+		return s.saveState(s.cfg.State, st)
+	}
+	return claims.Save(s.cfg.State, st)
+}
+
+// commit saves next and makes it the state. A pre-rename failure changes nothing;
+// a post-rename directory sync failure still adopts next and marks degraded so
+// memory matches disk and callers still clean up devices.
 func (s *Server) commit(next claims.State) error {
-	if err := claims.Save(s.cfg.State, next); err != nil {
+	if err := s.saveToDisk(next); err != nil {
+		if errors.Is(err, claims.ErrDirSync) {
+			log.Printf("state saved, directory sync failed: %v", err)
+			s.state = next
+			s.degraded = true
+			return nil
+		}
 		return err
 	}
 	s.state = next
