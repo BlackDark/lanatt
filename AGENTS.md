@@ -31,7 +31,6 @@ Deviations:
 - OCI image although the daemon manages the host: it runs with `--network host --pid host`, `NET_ADMIN SYS_ADMIN SYS_PTRACE`, AppArmor unconfined, read-only. The runtime is `debian:trixie-slim`, not distroless, because the daemon runs `ip` and `nsenter`.
 - No version file: release-please keeps the version in `.release-please-manifest.json`. Merging its release PR tags `vX.Y.Z`, then `release.yml` publishes the image.
 - One runner builds both image targets: Go cross-compiles natively, and only the final `apt-get` runs under QEMU. No native arm64 runner.
-- Inline `actionlint`, `zizmor`, and `renovate-config` jobs in `ci.yml` instead of calling `BlackDark/agent-presets/.github/workflows/lint.yml`: the repo's Actions allowlist permits `jdx/mise-action`, not `BlackDark/agent-presets` or `zizmorcore/zizmor-action`.
 Own code instead of a library: none.
 Size budget: none.
 

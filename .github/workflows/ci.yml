@@ -23,10 +23,6 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # renovate: datasource=npm depName=renovate
-  RENOVATE_VERSION: "45.28.5"
-
 jobs:
   changes:
     if: ${{ !github.event.pull_request.draft }}
@@ -59,7 +55,7 @@ jobs:
             case "$path" in .github/workflows/*) go=true; image=true ;; esac
             case "$path" in cmd/* | internal/* | go.mod | go.sum | mise.toml | .config/mise* | mise/* | .mise/* | mise.lock) go=true ;; esac
             case "$path" in Dockerfile | .dockerignore | cmd/* | internal/* | go.mod | go.sum) image=true ;; esac
-            case "$path" in .github/* | renovate.json | renovate.json5 | mise.toml | .mise.toml | mise.lock | .mise.lock | .config/mise* | mise/* | .mise/*) lint=true ;; esac
+            case "$path" in .github/* | renovate.json | renovate.json5) lint=true ;; esac
           done < "$RUNNER_TEMP/changed-paths"
           { echo "go=$go"; echo "image=$image"; echo "lint=$lint"; } >> "$GITHUB_OUTPUT"
 
@@ -111,60 +107,16 @@ jobs:
           out=$(docker run --rm lanatt:ci hook 2>&1 || true)
           grep -q "usage: lanatt hook" <<<"$out"
 
-  actionlint:
+  lint:
     needs: changes
     if: needs.changes.outputs.lint == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.changes.outputs.sha }}
-          persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          install_args: actionlint
-          cache_save: ${{ github.workflow == 'CI' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - run: actionlint -color
-
-  renovate-config:
-    needs: changes
-    if: needs.changes.outputs.lint == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.changes.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.15.1
-          package-manager-cache: false
-      - run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict
-
-  zizmor:
-    needs: changes
-    if: needs.changes.outputs.lint == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.changes.outputs.sha }}
-          persist-credentials: false
-      # Action allowlist permits mise, not zizmor-action.
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          install_args: zizmor
-          cache_save: ${{ github.workflow == 'CI' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: zizmor --format=github .github/workflows
+    uses: BlackDark/agent-presets/.github/workflows/lint.yml@a94c19d41c2504b299f56caf7d2af60be531309f # v1.2.0
+    with:
+      ref: ${{ needs.changes.outputs.sha }}
 
   check:
     if: always()
-    needs: [changes, go, image, actionlint, renovate-config, zizmor]
+    needs: [changes, go, image, lint]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
