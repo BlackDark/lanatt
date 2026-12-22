@@ -1,4 +1,3 @@
-# Repo-local tools. Rust is not here: this repo has no Rust.
 [tools]
 go = "1.27.5"
 
