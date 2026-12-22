@@ -56,7 +56,7 @@ docker run -d --runtime lanatt --network none \
 
 Compose: `docker compose -f examples/docker/compose.yaml up -d`.
 
-The lanatt daemon itself can run under Docker with the same flags as Podman (see [`docs/usage.md`](../docs/usage.md#container-image)) and the three volumes. That form is untested.
+The lanatt daemon itself can run under Docker with the same flags as Podman (see [`docs/usage.md`](../docs/usage.md#container-image)) and the same two volumes. That form is untested.
 
 ## Host shim
 
