@@ -153,3 +153,14 @@ func TestRetryWhileMACBusy(t *testing.T) {
 		})
 	}
 }
+
+func TestIPv6BatchArgs(t *testing.T) {
+	args := ipv6BatchArgs("lan0", [][2]string{{"accept_ra", "0"}, {"autoconf", "0"}})
+	wantTail := []string{"sh", "lan0", "accept_ra", "0", "autoconf", "0"}
+	if len(args) != 4+len(wantTail) || args[0] != "--net="+nsPath || args[1] != "/bin/sh" || args[2] != "-euc" {
+		t.Fatalf("unexpected prefix: %v", args)
+	}
+	if !slices.Equal(args[4:], wantTail) {
+		t.Fatalf("args tail = %v, want %v", args[4:], wantTail)
+	}
+}

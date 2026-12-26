@@ -56,10 +56,8 @@ func configure(ns *os.File, n config.Network, p claims.Planned, tmp string, unti
 		return defaultUndo{}, err
 	}
 	// Set the IPv6 policy before the link can receive router advertisements.
-	for _, kv := range ipv6Sysctls(n, p) {
-		if err := setIPv6(ns, p.Interface, kv[0], kv[1]); err != nil {
-			return defaultUndo{}, err
-		}
+	if err := setIPv6Batch(ns, p.Interface, ipv6Sysctls(n, p)); err != nil {
+		return defaultUndo{}, err
 	}
 	addr := fmt.Sprintf("%s/%d", p.Address, n.Prefix.Bits())
 	if err := linkUp(ns, n, p, until); err != nil {
@@ -220,12 +218,24 @@ func dadState(out string, addr netip.Addr) string {
 	return "missing"
 }
 
-// setIPv6 writes one net.ipv6.conf.<iface> sysctl inside the netns. ip(8) cannot set sysctls,
-// so the write runs under nsenter; the value and key are positional arguments, never spliced.
-func setIPv6(ns *os.File, iface, key, value string) error {
-	const script = `printf %s "$2" > "/proc/sys/net/ipv6/conf/$1/$3"`
-	_, err := run(ns, nsenterBin, "--net="+nsPath, "/bin/sh", "-c", script, "sh", iface, value, key)
+// setIPv6Batch writes net.ipv6.conf.<iface> sysctls inside the netns in a single nsenter call.
+// ip(8) cannot set sysctls; keys and values are positional arguments, never spliced.
+func setIPv6Batch(ns *os.File, iface string, kvs [][2]string) error {
+	if len(kvs) == 0 {
+		return nil
+	}
+	_, err := run(ns, nsenterBin, ipv6BatchArgs(iface, kvs)...)
 	return err
+}
+
+func ipv6BatchArgs(iface string, kvs [][2]string) []string {
+	const script = `iface=$1; shift; while [ "$#" -ge 2 ]; do printf %s "$2" > "/proc/sys/net/ipv6/conf/$iface/$1"; shift 2; done`
+	args := make([]string, 0, 6+len(kvs)*2)
+	args = append(args, "--net="+nsPath, "/bin/sh", "-euc", script, "sh", iface)
+	for _, kv := range kvs {
+		args = append(args, kv[0], kv[1])
+	}
+	return args
 }
 
 func inNetns(ns *os.File, args ...string) (string, error) {
