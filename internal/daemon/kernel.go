@@ -154,15 +154,14 @@ func ipv6Sysctls(n config.Network, p claims.Planned) [][2]string {
 		}
 		// Accept RA even in a forwarding netns. Keep autonomous prefix learning
 		// on when a configured gateway takes the place of the advertised default.
-		defaultRouter := "1"
-		if useStaticDefault6(n, p) {
-			defaultRouter = "0"
-		}
-		return [][2]string{
+		sysctls := [][2]string{
 			{"disable_ipv6", "0"}, {"accept_dad", "1"}, {"dad_transmits", "1"},
 			{"accept_ra", "2"}, {"accept_ra_pinfo", "1"}, {"autoconf", "1"},
-			{"accept_ra_defrtr", defaultRouter},
 		}
+		if useStaticDefault6(n, p) {
+			return append(sysctls, [2]string{"accept_ra_defrtr", "0"}, [2]string{"accept_ra_rtr_pref", "0"})
+		}
+		return append(sysctls, [2]string{"accept_ra_defrtr", "1"})
 	}
 	if n.NoSLAAC {
 		return [][2]string{{"accept_ra", "0"}, {"autoconf", "0"}}

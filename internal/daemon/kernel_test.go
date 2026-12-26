@@ -114,10 +114,12 @@ func TestSLAACDefaultPolicy(t *testing.T) {
 				}
 			}
 			wantRouter := "1"
+			wantRtrPref := ""
 			if tt.wantStatic {
 				wantRouter = "0"
+				wantRtrPref = "0"
 			}
-			if settings["accept_ra_defrtr"] != wantRouter {
+			if settings["accept_ra_defrtr"] != wantRouter || settings["accept_ra_rtr_pref"] != wantRtrPref {
 				t.Errorf("unexpected RA default policy: %v", settings)
 			}
 		})
