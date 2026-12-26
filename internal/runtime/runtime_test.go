@@ -21,6 +21,11 @@ func TestBundle(t *testing.T) {
 		{[]string{"create", "id"}, "/cwd"},
 		{[]string{"--root", "/r", "start", "id"}, ""},
 		{[]string{"delete", "--bundle", "/b", "id"}, ""},
+		{[]string{"delete", "create"}, ""},
+		{[]string{"--log", "create", "delete", "id"}, ""},
+		{[]string{"--root", "/r", "--log-format", "json", "create", "-b", "/b", "id"}, "/b"},
+		{[]string{"-root", "/r", "-log-format", "json", "create", "-b", "/b", "id"}, "/b"},
+		{[]string{"--log-level", "debug", "create", "-b", "/b", "id"}, "/b"},
 	}
 	for _, c := range cases {
 		if got := Bundle(c.args, "/cwd"); got != c.want {
@@ -66,6 +71,10 @@ func TestInjectHooksKeepsSpecAndExistingHooks(t *testing.T) {
 	}
 	if len(ps) != 2 || ps[0].Path != "/b" || ps[1].Args[2] != "stop" {
 		t.Fatalf("poststop: %+v", ps)
+	}
+	out2, changed2, err := InjectHooks(out, "/usr/local/bin/lanatt", "/s")
+	if err != nil || changed2 || string(out2) != string(out) {
+		t.Fatalf("second InjectHooks: changed=%v err=%v", changed2, err)
 	}
 }
 
