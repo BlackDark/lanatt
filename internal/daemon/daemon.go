@@ -41,8 +41,11 @@ type Server struct {
 }
 
 const (
-	maxRequest = 64 << 10
-	maxConns   = 32
+	maxRequest     = 64 << 10
+	maxConns       = 32
+	maxIDLen       = 256
+	readTimeout    = 2 * time.Second
+	requestTimeout = 30 * time.Second
 )
 
 // New loads stored state, prunes dead claims, and retries pending cleanup.
@@ -117,7 +120,12 @@ func (s *Server) Serve(ln net.Listener) error {
 		if err != nil {
 			return err
 		}
-		s.conns <- struct{}{}
+		select {
+		case s.conns <- struct{}{}:
+		default:
+			_ = conn.Close()
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -140,7 +148,7 @@ func (s *Server) Close() {
 
 func (s *Server) serveConn(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
 	resp := wire.Response{OK: true}
 	if err := s.respond(conn); err != nil {
 		resp = wire.Response{Error: err.Error()}
@@ -157,13 +165,15 @@ func (s *Server) respond(conn net.Conn) error {
 		log.Printf("uid=%d refused: not allowed", uid)
 		return fmt.Errorf("uid %d is not allowed", uid)
 	}
+	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 	var req wire.Request
 	dec := jsontext.NewDecoder(io.LimitReader(conn, maxRequest))
 	if err := json.UnmarshalDecode(dec, &req, json.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("bad request: %w", err)
 	}
+	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
 	err = s.handle(uid, req)
-	log.Printf("uid=%d op=%s id=%q pid=%d err=%v", uid, req.Op, req.ID, req.Pid, err)
+	log.Printf("uid=%d op=%q id=%q pid=%d err=%v", uid, req.Op, req.ID, req.Pid, err)
 	return err
 }
 
@@ -173,12 +183,31 @@ func (s *Server) handle(uid uint32, req wire.Request) error {
 	}
 	switch req.Op {
 	case wire.OpAttach:
+		if err := validateContainerID(req.ID); err != nil {
+			return err
+		}
 		return s.attach(uid, req)
 	case wire.OpDetach:
+		// Keep detach permissive so legacy claims created before maxIDLen remain removable.
 		return s.detach(uid, req.ID)
 	default:
 		return fmt.Errorf("unknown op %q", req.Op)
 	}
+}
+
+func validateContainerID(id string) error {
+	if id == "" {
+		return errors.New("container id is empty")
+	}
+	if len(id) > maxIDLen {
+		return fmt.Errorf("container id exceeds %d bytes", maxIDLen)
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] < 0x20 || id[i] == 0x7f {
+			return errors.New("container id contains control characters")
+		}
+	}
+	return nil
 }
 
 func (s *Server) saveToDisk(st claims.State) error {
