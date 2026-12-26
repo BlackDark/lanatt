@@ -124,6 +124,10 @@ func deleteClaimed(ns *os.File, rec claims.Pending) error {
 	return err
 }
 
+type mountView struct {
+	mnt, root nsKey
+}
+
 // openNetns searches for a usable reference. Missing tasks and inaccessible entries can
 // be skipped because a search miss always retains the record.
 func openNetns(ino uint64) (*os.File, error) {
@@ -138,6 +142,7 @@ func openNetns(ino uint64) (*os.File, error) {
 		return nil, err
 	}
 	link := fmt.Sprintf("net:[%d]", ino)
+	seenMount := make(map[mountView]bool)
 	for _, proc := range procs {
 		if time.Now().After(until) {
 			return nil, errNoReference
@@ -145,7 +150,11 @@ func openNetns(ino uint64) (*os.File, error) {
 		if _, err := strconv.Atoi(proc.Name()); err != nil {
 			continue
 		}
-		dir := "/proc/" + proc.Name() + "/task"
+		procDir := "/proc/" + proc.Name()
+		if f := searchFDReferences(procDir+"/fd", link, key, until); f != nil {
+			return f, nil
+		}
+		dir := procDir + "/task"
 		tasks, _ := os.ReadDir(dir)
 		for _, task := range tasks {
 			if time.Now().After(until) {
@@ -155,7 +164,7 @@ func openNetns(ino uint64) (*os.File, error) {
 			if f := openIfNetns(t+"/ns/net", key); f != nil {
 				return f, nil
 			}
-			if f := searchTaskReferences(t, link, key, until); f != nil {
+			if f := searchMountReferences(t, key, until, seenMount); f != nil {
 				return f, nil
 			}
 		}
@@ -163,28 +172,50 @@ func openNetns(ino uint64) (*os.File, error) {
 	return nil, errNoReference
 }
 
-func searchTaskReferences(task, link string, key nsKey, until time.Time) *os.File {
-	fds, _ := os.ReadDir(task + "/fd")
+func searchFDReferences(fdDir, link string, key nsKey, until time.Time) *os.File {
+	fds, _ := os.ReadDir(fdDir)
 	for _, fd := range fds {
 		if time.Now().After(until) {
 			return nil
 		}
-		path := task + "/fd/" + fd.Name()
+		path := fdDir + "/" + fd.Name()
 		if target, _ := os.Readlink(path); target == link {
 			if f := openIfNetns(path, key); f != nil {
 				return f
 			}
 		}
 	}
-	// mountinfo lists only mounts under this task's root, so a task with a narrower
-	// root cannot stand in for another task in the same mount namespace.
-	data, _ := os.ReadFile(task + "/mountinfo")
+	return nil
+}
+
+func searchMountReferences(task string, key nsKey, until time.Time, seen map[mountView]bool) *os.File {
+	// mountinfo lists only mounts under this task's root, so deduplicate by (mount ns, root).
+	mnt, mErr := nsID(task + "/ns/mnt")
+	root, rErr := nsID(task + "/root")
+	var view mountView
+	hasView := mErr == nil && rErr == nil
+	if hasView {
+		view = mountView{mnt: mnt, root: root}
+		if seen[view] {
+			return nil
+		}
+	}
+	data, err := os.ReadFile(task + "/mountinfo")
+	if err != nil {
+		return nil
+	}
 	for _, mount := range parseNsfsMounts(string(data)) {
 		if time.Now().After(until) {
 			return nil
 		}
 		if f := openIfNetns(task+"/root"+mount, key); f != nil {
 			return f
+		}
+	}
+	// Only mark the view seen if the task survived the full scan.
+	if hasView {
+		if _, err := os.Stat(task + "/root"); err == nil {
+			seen[view] = true
 		}
 	}
 	return nil
