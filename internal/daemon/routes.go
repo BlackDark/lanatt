@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -136,6 +137,12 @@ func specArgs(f []string) []string {
 	var out []string
 	for i := 0; i < len(f); i++ {
 		switch f[i] {
+		case "dev", "proto", "scope", "src", "via", "metric", "pref", "weight", "table", "realm":
+			out = append(out, f[i])
+			if i+1 < len(f) {
+				i++
+				out = append(out, f[i])
+			}
 		case "linkdown", "dead", "pervasive", "offload", "trap", "unresolved", "notify", "error",
 			"rt_offload", "rt_offload_failed", "rt_trap":
 		case "expires":
@@ -150,8 +157,14 @@ func specArgs(f []string) []string {
 // routeMetric is the metric of a route's arguments, or "" if it has none.
 func routeMetric(route []string) string {
 	for i := 0; i+1 < len(route); i++ {
-		if route[i] == "metric" {
-			return route[i+1]
+		switch route[i] {
+		case "metric":
+			if _, err := strconv.ParseUint(route[i+1], 10, 32); err == nil {
+				return route[i+1]
+			}
+			i++
+		case "dev", "proto", "scope", "src", "via", "pref", "weight", "table", "realm":
+			i++
 		}
 	}
 	return ""
