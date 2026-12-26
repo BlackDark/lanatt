@@ -21,8 +21,9 @@ type fakeRunner struct {
 	addErr    error
 	delErr    error
 	// onAdd runs inside ADD, after the plugin would have done its work; onDel runs inside DEL.
-	onAdd func()
-	onDel func(Record)
+	onAdd    func()
+	onDel    func(Record)
+	onDelCtx func(context.Context)
 }
 
 func (f *fakeRunner) Add(_ context.Context, r Record) (jsontext.Value, error) {
@@ -36,8 +37,11 @@ func (f *fakeRunner) Add(_ context.Context, r Record) (jsontext.Value, error) {
 	return jsontext.Value(`{"cniVersion":"1.0.0"}`), nil
 }
 
-func (f *fakeRunner) Del(_ context.Context, r Record, gone bool) error {
+func (f *fakeRunner) Del(ctx context.Context, r Record, gone bool) error {
 	f.dels = append(f.dels, r)
+	if f.onDelCtx != nil {
+		f.onDelCtx(ctx)
+	}
 	if f.onDel != nil {
 		f.onDel(r)
 	}
@@ -442,5 +446,29 @@ func TestConcurrentReleaseAndReconcile(t *testing.T) {
 	wg.Wait()
 	if _, ok := mustGet(t, s, 1000, "c1"); ok {
 		t.Error("record survived release")
+	}
+}
+
+func TestAttachRollbackDelHasBoundedDeadline(t *testing.T) {
+	s := open(t, t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	var delErr error
+	var hasDeadline bool
+	run := &fakeRunner{
+		addErr: errors.New("add failed"),
+		onAdd:  cancel,
+		onDelCtx: func(dctx context.Context) {
+			delErr = dctx.Err()
+			_, hasDeadline = dctx.Deadline()
+		},
+	}
+	if _, err := s.Attach(ctx, run, rec(1000, "c1")); err == nil {
+		t.Fatal("Attach succeeded despite addErr")
+	}
+	if delErr != nil {
+		t.Errorf("rollback DEL saw canceled context: %v", delErr)
+	}
+	if !hasDeadline {
+		t.Error("rollback DEL context has no deadline")
 	}
 }
