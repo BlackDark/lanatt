@@ -5,7 +5,10 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"time"
 )
+
+const rollbackTimeout = 30 * time.Second
 
 // Attach runs ADD under the journal and returns its result. Any failure after ADD ran
 // leaves the record owing DEL, and DEL is attempted at once. If that DEL fails the record
@@ -25,8 +28,10 @@ func (s *Store) Attach(ctx context.Context, run Runner, r Record) (jsontext.Valu
 		addErr = commitErr
 		r.Result = res
 	}
-	// DEL must not be cut short by the ADD context, which may be what timed out.
-	delCtx := context.WithoutCancel(ctx)
+	// DEL must not be cut short by the ADD context, which may be what timed out,
+	// but still needs a bounded deadline so a hung plugin cannot hold the lock forever.
+	delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
 	return nil, errors.Join(addErr, s.fail(r.UID, r.ContainerID), s.finish(delCtx, run, r, false))
 }
 
