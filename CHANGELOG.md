@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/BlackDark/lanatt/compare/v0.5.3...v0.5.4) (2026-12-26)
+
+
+### Documentation
+
+* fix volume count and drop a redundant comment ([#113](https://github.com/BlackDark/lanatt/issues/113)) ([3259ba9](https://github.com/BlackDark/lanatt/commit/3259ba9c59341384c53a964c5277b67585617e07))
+
 ## [0.5.3](https://github.com/BlackDark/lanatt/compare/v0.5.2...v0.5.3) (2026-12-20)
 
 
