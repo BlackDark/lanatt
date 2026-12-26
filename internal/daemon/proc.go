@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -43,7 +44,7 @@ func openTarget(uid uint32, pid int, anyOwner bool) (target, error) {
 }
 
 func checkTarget(uid uint32, pid int, ns *os.File, before string, anyOwner bool) (target, error) {
-	owner, err := procUID(pid)
+	uids, err := procUIDs(pid)
 	if err != nil {
 		return target{}, err
 	}
@@ -51,7 +52,7 @@ func checkTarget(uid uint32, pid int, ns *os.File, before string, anyOwner bool)
 	if after, err := startTime(pid); err != nil || after != before {
 		return target{}, fmt.Errorf("pid %d changed while being checked", pid)
 	}
-	if !anyOwner && owner != uid {
+	if !anyOwner && !allUIDsMatch(uids, uid) {
 		return target{}, fmt.Errorf("pid %d is not owned by uid %d", pid, uid)
 	}
 	id, err := fileNsID(ns)
@@ -94,25 +95,48 @@ func statKey(path string, fi os.FileInfo) (nsKey, error) {
 	return nsKey{dev: uint64(st.Dev), ino: st.Ino}, nil
 }
 
-// procUID is the real host UID of pid.
-func procUID(pid int) (uint32, error) {
+// procUIDs returns the real, effective, saved, and filesystem host UIDs of pid.
+func procUIDs(pid int) ([4]uint32, error) {
 	f, err := os.Open(fmt.Sprintf("/proc/%d/status", pid))
 	if err != nil {
-		return 0, err
+		return [4]uint32{}, err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	uids, err := parseProcUIDs(f)
+	if err != nil {
+		return [4]uint32{}, fmt.Errorf("pid %d: %w", pid, err)
+	}
+	return uids, nil
+}
+
+func parseProcUIDs(r io.Reader) ([4]uint32, error) {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) >= 2 && fields[0] == "Uid:" {
-			uid, err := strconv.ParseUint(fields[1], 10, 32)
-			return uint32(uid), err
+		if len(fields) == 0 || fields[0] != "Uid:" {
+			continue
 		}
+		if len(fields) < 5 {
+			return [4]uint32{}, errors.New("short Uid line")
+		}
+		var uids [4]uint32
+		for i := range uids {
+			u, err := strconv.ParseUint(fields[i+1], 10, 32)
+			if err != nil {
+				return [4]uint32{}, err
+			}
+			uids[i] = uint32(u)
+		}
+		return uids, nil
 	}
 	if err := sc.Err(); err != nil {
-		return 0, err
+		return [4]uint32{}, err
 	}
-	return 0, fmt.Errorf("pid %d: no Uid line", pid)
+	return [4]uint32{}, errors.New("no Uid line")
+}
+
+func allUIDsMatch(uids [4]uint32, uid uint32) bool {
+	return uids[0] == uid && uids[1] == uid && uids[2] == uid && uids[3] == uid
 }
 
 // startTime is field 22 of /proc/pid/stat; it tells a reused pid apart.
