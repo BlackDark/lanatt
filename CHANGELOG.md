@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.4](https://github.com/BlackDark/lanatt/compare/v0.5.3...v0.5.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **cnijournal,ci:** bound rollback DEL timeout and enable race detector ([b2bb4b3](https://github.com/BlackDark/lanatt/commit/b2bb4b3e2c2dd3dc8a15980daed66c61515d1945))
+* **daemon:** harden socket concurrency, deadlines, and request validation ([8d8ecde](https://github.com/BlackDark/lanatt/commit/8d8ecdeaabea62eb26d2fc5e74a0a912b40b1ea7))
+* **daemon:** ignore RA Route Information Options in SLAAC override mode ([e2cdb97](https://github.com/BlackDark/lanatt/commit/e2cdb977cd93893e0e7de93862fa10354cc6480f))
+* **daemon:** preserve device names in route parsing and validate metrics ([e1b53c4](https://github.com/BlackDark/lanatt/commit/e1b53c44e35b9278e435308529b609db9ce2fae1))
+* **daemon:** require all four process UIDs to match caller ([b8043da](https://github.com/BlackDark/lanatt/commit/b8043dae0cef7c483ece5932d3dc8dab916b5a9b))
+* **runtime:** match create only as the OCI subcommand and keep hook injection idempotent ([b68f2fb](https://github.com/BlackDark/lanatt/commit/b68f2fb510d680ce4ff26030c0bd37bcc4bc6543))
+
+
+### Performance
+
+* **daemon:** batch IPv6 sysctl writes and deduplicate netns recovery scans ([60df8c6](https://github.com/BlackDark/lanatt/commit/60df8c6d30b1c1b847f34a169946819d8d42c47e))
+
+
+### Documentation
+
+* fix volume count and drop a redundant comment ([#113](https://github.com/BlackDark/lanatt/issues/113)) ([3259ba9](https://github.com/BlackDark/lanatt/commit/3259ba9c59341384c53a964c5277b67585617e07))
+
 ## [0.5.3](https://github.com/BlackDark/lanatt/compare/v0.5.2...v0.5.3) (2026-12-20)
 
 
