@@ -11,6 +11,11 @@ func TestRouteMetric(t *testing.T) {
 		"default via fd77:254::1 dev lan0 proto static metric 100":          "100",
 		"default via fe80::1 dev eth0 proto ra metric 1024 expires 1798sec": "1024",
 		"default via 10.0.0.1 dev eth0":                                     "",
+		"default via 10.0.0.1 dev metric proto static metric 200":           "200",
+		"default via 10.0.0.1 dev metric proto static":                      "",
+		"default via 10.0.0.1 dev eth0 proto dev metric 200":                "200",
+		"default via 10.0.0.1 dev eth0 metric invalid":                      "",
+		"default via 10.0.0.1 dev eth0 metric 4294967296":                   "",
 	}
 	for line, want := range cases {
 		if got := routeMetric(strings.Fields(line)); got != want {
@@ -35,6 +40,16 @@ func TestParseRoutes(t *testing.T) {
 	}
 	if got := parseRoutes(""); len(got) != 0 {
 		t.Errorf("empty: %v", got)
+	}
+	keywordDev := "default via 10.0.0.1 dev dead proto static linkdown\n"
+	wantKeywordDev := []string{"default", "via", "10.0.0.1", "dev", "dead", "proto", "static"}
+	if got := parseRoutes(keywordDev); len(got) != 1 || !slices.Equal(got[0], wantKeywordDev) {
+		t.Errorf("keyword dev: %v", got)
+	}
+	protoDev := "default via 10.0.0.1 dev eth0 proto dev linkdown\n"
+	wantProtoDev := []string{"default", "via", "10.0.0.1", "dev", "eth0", "proto", "dev"}
+	if got := parseRoutes(protoDev); len(got) != 1 || !slices.Equal(got[0], wantProtoDev) {
+		t.Errorf("proto dev: %v", got)
 	}
 }
 
