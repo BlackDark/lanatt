@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"lanatt/internal/wire"
@@ -42,11 +43,30 @@ func IsWrapper(argv0 string) bool {
 // cwd is the bundle when --bundle is absent, as in runc.
 func Bundle(args []string, cwd string) string {
 	create := -1
-	for i, a := range args {
-		if a == "create" {
-			create = i
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			if i+1 < len(args) && args[i+1] == "create" {
+				create = i + 1
+			}
 			break
 		}
+		if strings.HasPrefix(a, "-") {
+			// runc (urfave/cli) accepts both --flag and -flag forms for long global flags.
+			name, ok := strings.CutPrefix(a, "--")
+			if !ok {
+				name = strings.TrimPrefix(a, "-")
+			}
+			switch name {
+			case "root", "log", "log-format", "log-level", "criu", "rootless", "cgroup-manager":
+				i++
+			}
+			continue
+		}
+		if a == "create" {
+			create = i
+		}
+		break
 	}
 	if create < 0 {
 		return ""
@@ -109,6 +129,7 @@ func InjectHooks(config []byte, self, socket string) ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("config.json hooks: %w", err)
 		}
 	}
+	changed := false
 	for _, h := range []struct{ stage, name string }{
 		{"createRuntime", "create"},
 		{"poststop", "stop"},
@@ -119,15 +140,23 @@ func InjectHooks(config []byte, self, socket string) ([]byte, bool, error) {
 				return nil, false, fmt.Errorf("config.json hooks.%s: %w", h.stage, err)
 			}
 		}
+		wantArgs := []string{"lanatt", "hook", h.name, "-socket", socket}
+		if hasHook(list, self, wantArgs) {
+			continue
+		}
 		list = append(list, map[string]any{
 			"path": self,
-			"args": []string{"lanatt", "hook", h.name, "-socket", socket},
+			"args": wantArgs,
 		})
 		b, err := json.Marshal(list, json.Deterministic(true))
 		if err != nil {
 			return nil, false, err
 		}
 		hooks[h.stage] = b
+		changed = true
+	}
+	if !changed {
+		return config, false, nil
 	}
 	b, err := json.Marshal(hooks, json.Deterministic(true))
 	if err != nil {
@@ -136,4 +165,31 @@ func InjectHooks(config []byte, self, socket string) ([]byte, bool, error) {
 	spec["hooks"] = b
 	out, err := json.Marshal(spec, json.Deterministic(true))
 	return out, true, err
+}
+
+func hasHook(list []map[string]any, path string, wantArgs []string) bool {
+	for _, entry := range list {
+		p, _ := entry["path"].(string)
+		if p != path {
+			continue
+		}
+		rawArgs, ok := entry["args"].([]any)
+		if !ok || len(rawArgs) != len(wantArgs) {
+			continue
+		}
+		args := make([]string, len(rawArgs))
+		allStrings := true
+		for i, v := range rawArgs {
+			s, ok := v.(string)
+			if !ok {
+				allStrings = false
+				break
+			}
+			args[i] = s
+		}
+		if allStrings && slices.Equal(args, wantArgs) {
+			return true
+		}
+	}
+	return false
 }
